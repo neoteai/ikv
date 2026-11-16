@@ -15,3 +15,5 @@ Tests cover transactional archives, tiny native models and scorer contracts.
 These patches do not implement two-host pipeline parallel deployment and
 do not imply full-checkpoint or RoboDojo task-score validation.
 Machine-specific launchers, checkpoints and evaluation artifacts are excluded.
+
+HWM client observations accept already-decoded RGB uint8 arrays without re-encoding or channel swaps; encoded RPC observations keep the existing decoder. Transport regressions cover contiguous/strided RGB and PNG payloads.
