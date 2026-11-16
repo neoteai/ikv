@@ -648,7 +648,7 @@
  
  logger = logging.getLogger(__name__)
  
-@@ -62,12 +63,17 @@
+@@ -62,12 +63,15 @@
              "ws_ping_timeout_s",
              "request_timeout_s",
              "relay_url",
@@ -661,12 +661,10 @@
              )
 +        self.ikv_options = IKVOptions.parse(model_cfg.get("ikv"))
 +        self.ikv_scorer = None
-+        if self.ikv_options.history_mode != "off":
-+            self._load_ikv_scorer()
          policy_dir = Path(__file__).resolve().parent
          root = resolve_checkpoint_root(model_cfg, policy_dir / "checkpoints")
          assets = root.parent if root.is_file() else root
-@@ -77,6 +83,9 @@
+@@ -77,9 +81,14 @@
          self.num_inference_steps = resolved["num_inference_steps"]
          self.flow_shift = resolved["flow_shift"]
          self.replan_steps = resolved["replan_steps"]
@@ -676,6 +674,11 @@
          self.use_kv_cache = model_cfg.get("use_kv_cache", True)
          if type(self.use_kv_cache) is not bool:
              raise ValueError("use_kv_cache must be a boolean")
++        if self.ikv_options.history_mode != "off":
++            self._load_ikv_scorer()
+         mapping = model_cfg.get(
+             "camera_mapping",
+             {
 @@ -182,9 +191,40 @@
              "replan_steps": self.replan_steps,
          }
@@ -1399,4 +1402,49 @@
 +        np.testing.assert_array_equal(decode_image_bit(encoded),value)
 +        np.testing.assert_array_equal(decode_image_bit(encoded.tobytes()),value)
 +
++if __name__=="__main__":unittest.main()
+--- /dev/null
++++ b/policy/HWM_0_preview/tests/test_hwm_constructor.py
+@@ -0,0 +1,42 @@
++"""Execute the real constructor up to scorer load, without loading large assets."""
++import ast,unittest
++from pathlib import Path
++from types import SimpleNamespace
++import torch,numpy as np
++from hwm.model.ikv import IKVOptions
++
++class ReachedScorer(Exception):pass
++class ReachedRobot(Exception):pass
++class ConstructorTests(unittest.TestCase):
++ def build(self,replan=30):
++  cfg=SimpleNamespace(history={"control_clock_hz":30,"sample_interval_steps":30},
++      resolve_inference=lambda value:dict(num_inference_steps=10,flow_shift=5.,replan_steps=replan))
++  source=Path(__file__).resolve().parents[1]/"model.py"
++  cls=next(n for n in ast.parse(source.read_text()).body if isinstance(n,ast.ClassDef) and n.name=="Model")
++  def robot(*args):raise ReachedRobot()
++  ns=dict(__file__=str(source),ModelTemplate=object,torch=torch,np=np,Path=Path,IKVOptions=IKVOptions,
++      resolve_checkpoint_root=lambda *args:Path("/unused-constructor-probe"),
++      ModelConfig=SimpleNamespace(load=lambda path:cfg),get_robot_action_dim_info=robot)
++  exec(compile(ast.Module(body=[cls],type_ignores=[]),str(source),"exec"),ns)
++  owner=ns["Model"]
++  def load(self_):
++   self.assertIs(self_.config,cfg)
++   self.assertEqual(self_.config.history["control_clock_hz"],30)
++   self.assertTrue(self_.use_kv_cache)
++   raise ReachedScorer()
++  owner._load_ikv_scorer=load
++  return owner
++ def test_enabled_scorers_load_after_native_config(self):
++  for backend in ("formula","learned"):
++   owner=self.build()
++   with self.assertRaises(ReachedScorer):
++    owner(dict(action_type="joint",ikv=dict(backend=backend,history_mode="window_refresh"),env_cfg_type="arx_x5",seed=0))
++ def test_off_path_never_loads_scorer(self):
++  owner=self.build()
++  with self.assertRaises(ReachedRobot):
++   owner(dict(action_type="joint",ikv=dict(history_mode="off"),env_cfg_type="arx_x5",seed=0))
++ def test_invalid_incremental_cadence_fails_before_scorer(self):
++  owner=self.build(replan=15)
++  with self.assertRaisesRegex(ValueError,"incremental_reuse requires"):
++   owner(dict(action_type="joint",ikv=dict(history_mode="incremental_reuse"),env_cfg_type="arx_x5",seed=0))
 +if __name__=="__main__":unittest.main()

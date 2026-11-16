@@ -7,6 +7,6 @@
   "hwm0": {
     "base_commit": "1ddc01bd90396ef37f8345697caf5b7c0fd882d9",
     "patch": "hwm0.patch",
-    "sha256": "b387f5f51f46597784dbd13ea9703529d3a414dd33842fc63047a56ccc03714b"
+    "sha256": "973fba0a100a7566104cb401d8339586013367e0c8cbe414f78d31ff7290a8e2"
   }
 }

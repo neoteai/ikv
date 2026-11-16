@@ -17,3 +17,5 @@ do not imply full-checkpoint or RoboDojo task-score validation.
 Machine-specific launchers, checkpoints and evaluation artifacts are excluded.
 
 HWM client observations accept already-decoded RGB uint8 arrays without re-encoding or channel swaps; encoded RPC observations keep the existing decoder. Transport regressions cover contiguous/strided RGB and PNG payloads.
+
+HWM scorer initialization follows native checkpoint configuration and cadence validation. Constructor regressions execute the real initialization path through this boundary, including formula/learned backends and baseline-off behavior.
