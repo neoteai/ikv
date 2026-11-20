@@ -20,10 +20,24 @@ See the [installation guide](docs/INSTALL.md) for GPU dependencies and the [depl
 | Stage | Trainable component | Entry point |
 | --- | --- | --- |
 | 1 | N0-TWAM with heuristic sparse history | [Task preparation and executor training](docs/IKV_POST_TRAINING.md) |
-| 2 | Parallel scorer, first with supervised patch labels and then with executor feedback | [Supervised training](training/parallel_scorer/train.py) · [GRPO](training/parallel_scorer/train_rl.py) · [GRPO configuration](training/parallel_scorer/rl.example.yaml) |
-| 3 | N0-TWAM conditioned on selections from the frozen scorer | [Executor-guided training](training/executor_guided.py) |
+| 2 | Parallel scorer, first with supervised patch labels and then with executor feedback | [Supervised training](training/parallel_scorer/README.md#supervised-training) · [Executor-guided GRPO](training/parallel_scorer/README.md#executor-guided-grpo) |
+| 3 | N0-TWAM conditioned on selections from the frozen scorer | [Executor adaptation](docs/IKV_POST_TRAINING.md#stage-3-executor-adaptation) |
 
-For NeoSim-MEM recordings, choose the matching [task configuration](examples/tasks/). Set `TASK_SOURCE` to the task recording directory and `TASK_WORK_ROOT` to the preparation output directory. Set `BASE_CHECKPOINT`, `DINO_MODEL` and `TASK_REFERENCE_IMAGE` to the executor checkpoint, visual encoder and task reference image paths.
+## Data
+
+NeoSim-MEM contains 1,059 demonstrations across five tasks. To download the Hidden USB Slot recordings and metadata from ModelScope, run:
+
+```bash
+export TASK_SOURCE="$PWD/data/neosim_mem_hidden_usb_slot"
+python -m script.download_neosim_mem --task neosim_mem_hidden_usb_slot \
+  --episodes all --output "$TASK_SOURCE"
+```
+
+The scorer annotations contain 7,373 queries over 526 trajectories. The [scorer data instructions](training/parallel_scorer/README.md#supervised-training) describe how to match the source videos and generate the paper’s training and validation manifests.
+
+For executor training, choose the matching [task configuration](examples/tasks/). Set `TASK_SOURCE` to the task recording directory and `TASK_WORK_ROOT` to the preparation output directory. Set `BASE_CHECKPOINT`, `DINO_MODEL` and `TASK_REFERENCE_IMAGE` to the executor checkpoint, visual encoder and task reference image paths.
+
+## Model implementations
 
 The [N0-TWAM package](n0_twam/) contains the executor. The [parallel scorer](training/parallel_scorer/) contains its encoders, ranking model and training objectives. [Other model IKV implementations](other_models_ikv/README.md) cover DM0.5, LingBot-VA, HWM-0 and VPP2.
 
@@ -35,7 +49,7 @@ The [NeoSim-MEM runner](evaluations/neosim_mem/run.py) evaluates a running polic
 python -m evaluations.neosim_mem.run --help
 ```
 
-Supply the NeoSim checkout, task, task configuration, policy endpoint and starting seed. The task determines the arm count and instruction. The runner defaults to 100 episodes per task and records the client revision by content hash, rollout log and per-seed outcomes. Use the official RoboDojo evaluation harness for RoboDojo tasks.
+Follow the [NeoSim-MEM setup and evaluation command](docs/REPRODUCIBILITY.md#neosim-mem) to install the task definitions and connect the policy endpoint. The task determines the arm count and instruction. The runner defaults to 100 episodes per task and records the client revision by content hash, rollout log and per-seed outcomes. Use the official RoboDojo evaluation harness for RoboDojo tasks.
 
 ## Attribution
 
