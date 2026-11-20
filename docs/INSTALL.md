@@ -43,7 +43,7 @@ pip install git+https://github.com/Dao-AILab/flash-attention.git
 ### Next steps
 
 Follow [DEPLOY.md](DEPLOY.md) to load the model and serve it, or
-[POST_TRAINING.md](POST_TRAINING.md) to adapt it to your own data.
+[IKV_POST_TRAINING.md](IKV_POST_TRAINING.md) for IKV executor training.
 
 #### Formatting
 ```bash

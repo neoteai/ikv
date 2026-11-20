@@ -188,25 +188,10 @@ space) — the file's docstring lists the full set.
 
 For the NeoSim benchmark, use its `eval/` clients instead — see below.
 
-## Serving for NeoSim evaluation
+## Serving for NeoSim-MEM evaluation
 
-[NeoSim](https://github.com/neoteai/NeoSim)'s policy-server clients
-(`eval/eval_twam_ee_cl.py` single-arm, `eval/eval_twam_ee_dual_cl.py` dual-arm,
-`eval/run_eval.sh` driver) implement this server's full streaming protocol —
-reset, chunked inference, and KV-cache re-grounding on executed observations.
-NeoSim's `eval/README.md` documents the clients and their knobs; on this side
-four things must line up:
+Start one policy server for the task checkpoint. Match its prompt, camera order, action normalization and tactile keys to the training configuration. Ordered Gears and Cup Handover use dual-arm clients. USB, Symbol and Chip use single-arm clients.
 
-- **Observation keys.** The `posttrain` defaults match NeoSim single-arm tasks
-  (`observation.images.top`, `wrist_l`, `tactile_a`, `tactile_b`). Dual-arm
-  tasks add `wrist_r`, use the 4-key tactile set, and the dual client.
-- **Tactile representation.** The client-side `UNIVTAC_TAC_KEY` selects which
-  tactile image is sent (`gel_particle` default, `rgb`, ...). It must equal the
-  representation the checkpoint was trained on — a mismatch is silent
-  out-of-distribution input, not an error.
-- **Prompt and seeds.** Pass the training instruction verbatim
-  (`meta/tasks.jsonl`); the held-out protocol is 20 episodes, seeds 100–119.
-  Long-horizon tasks may need a larger per-episode budget (`EVAL_STEP_LIM`).
-- **Cross-machine serving.** The websocket link works across machines and SSH
-  tunnels; unset `http_proxy`/`https_proxy` on the client host (Python
-  websockets does not honor `NO_PROXY` CIDRs).
+Run `ikv-neosim` in the NeoSim environment. The paper protocol evaluates 100 consecutive episode seeds per task. The runner selects the task’s client and instruction and records the result for each seed. For N0-TWAM it sets `UNIVTAC_TAC_KEY=rgb` to match the optical tactile RGB training streams. Use `--tactile-key` when evaluating a checkpoint trained with a different representation.
+
+See the [NeoSim-MEM setup and evaluation command](REPRODUCIBILITY.md#neosim-mem).

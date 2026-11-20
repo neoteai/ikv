@@ -26,6 +26,8 @@ import os, sys
 start, end, count = (int(sys.argv[sys.argv.index(flag) + 1])
                      for flag in ('--start_seed', '--max_seed', '--total_num'))
 assert end - start + 1 == count
+if 'eval_twam_' in sys.argv[0]:
+    assert os.environ['UNIVTAC_TAC_KEY'] == 'rgb'
 if sys.argv[1].endswith('chip_selection'):
     assert start == end == int(os.environ['NEOSIM_CHIP_CREATION_SEED'])
 for seed in range(start, end + 1):
@@ -36,6 +38,7 @@ print(f'Final: 0/{count} success.')
     monkeypatch.setattr(sys, "argv", ["ikv-neosim", "--neosim-root", str(root), "--model", model,
                                      "--task", task, "--task-config", "fixture", "--port", "8000",
                                      "--start-seed", "42", "--episodes", "3", "--output", str(output)])
+    monkeypatch.setenv("UNIVTAC_TAC_KEY", "gel_particle")
     main()
     assert json.loads((output / "results.json").read_text())["seed_outcomes"] == dict.fromkeys(("42","43","44"), False)
     runs = json.loads((output / "manifest.json").read_text())["runs"]

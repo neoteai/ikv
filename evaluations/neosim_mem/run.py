@@ -49,6 +49,7 @@ def main():
     parser.add_argument("--arms", type=int, choices=(1, 2), help="Defaults to the task embodiment")
     parser.add_argument("--task", choices=TASK_ARMS, required=True)
     parser.add_argument("--task-config", required=True)
+    parser.add_argument("--tactile-key", default="rgb", help="N0-TWAM tactile observation field used during training")
     parser.add_argument("--prompt", help="Override the task instruction")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, required=True)
@@ -88,9 +89,12 @@ def main():
         count = 1 if isolated else args.episodes
         command = base_command + ["--start_seed", str(seed), "--max_seed", str(seed + count - 1),
                                   "--total_num", str(count)]
+        env = {"UNIVTAC_TAC_KEY": args.tactile_key} if args.model == "n0-twam" else {}
+        if isolated:
+            env["NEOSIM_CHIP_CREATION_SEED"] = str(seed)
         runs.append(dict(start_seed=seed, episodes=count, command=command,
                          log=f"seed-{seed}.log" if isolated else "evaluation.log",
-                         env={"NEOSIM_CHIP_CREATION_SEED": str(seed)} if isolated else {}))
+                         env=env))
 
     args.output.mkdir(parents=True, exist_ok=False)
     manifest = dict(model=args.model, arms=args.arms, task=args.task, start_seed=args.start_seed,
