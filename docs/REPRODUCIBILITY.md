@@ -11,18 +11,18 @@ and sparse history settings. See the [training guide](IKV_POST_TRAINING.md).
 Use a dedicated checkout of [NeoSim](https://github.com/neoteai/NeoSim) at the
 revision below. The patch adds ARX-5 arm and collision-planner support and
 aligns deformable actor updates with the simulator's vertex buffer shape.
-Run these commands from the IKV checkout:
+Set `NEOSIM_ROOT` to a new checkout path. Set `NEOSIM_SOURCE` to an existing NeoSim Git checkout containing the pinned commit, or to an upstream Git URL you can access. Run from the IKV checkout:
 
 ```bash
 IKV_ROOT="$PWD"
-git clone https://github.com/neoteai/NeoSim.git "$NEOSIM_ROOT"
+git clone --no-checkout "$NEOSIM_SOURCE" "$NEOSIM_ROOT"
 git -C "$NEOSIM_ROOT" checkout e27c7c87e709ccd65dd6dc294e792c7b290dc5e4
 git -C "$NEOSIM_ROOT" apply "$IKV_ROOT/evaluations/neosim_mem/neosim.patch"
 cp -R "$IKV_ROOT/evaluations/neosim_mem/simulator/envs/." "$NEOSIM_ROOT/envs/"
 cp "$IKV_ROOT"/evaluations/neosim_mem/simulator/task_config/*.yml "$NEOSIM_ROOT/task_config/"
 ```
 
-Set `NEOSIM_ROOT` to the desired checkout path before cloning. For the Cup
+For the Cup
 task, extract `simulator/neosim-mem-arx5.tar.gz` from the IKV data release
 into that checkout. Install NeoSim and its simulation assets following its
 setup instructions. Start the policy server with the task checkpoint and
