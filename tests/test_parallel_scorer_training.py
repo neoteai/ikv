@@ -221,3 +221,13 @@ def test_stage3_step_updates_executor_with_frozen_scorer():
     assert any(not torch.equal(param, before[name]) for name, param in executor.named_parameters())
     assert all(param.grad is None and torch.equal(param, frozen[name])
                for name, param in scorer.named_parameters())
+
+
+def test_native_slot_rejects_mixed_historical_frames():
+    import pytest
+    from training.parallel_scorer.train_rl import partition_observation_slots
+
+    packet = {"times": torch.tensor([0., 1.]), "query_time": 2.}
+    with pytest.raises(ValueError, match="different times"):
+        partition_observation_slots(packet, torch.tensor([[0, 0, 1, 1]]),
+                                    torch.tensor([1]), [0, 1])

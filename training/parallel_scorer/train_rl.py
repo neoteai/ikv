@@ -54,10 +54,11 @@ def validate_map(values,total,target_count,packet,modality):
 
 def partition_observation_slots(packet,index,modes,budgets):
     times = packet["times"][index]
-    current = times == packet["query_time"]
-    if (times > packet["query_time"]).any() or (current.any(-1) != current.all(-1)).any():
-        raise ValueError("A native KV slot cannot mix current, historical or future observations")
-    current = current.all(-1)
+    if (times != times[:, :1]).any():
+        raise ValueError("A native KV slot cannot mix scorer cells from different times")
+    if (times > packet["query_time"]).any():
+        raise ValueError("Future observations cannot enter the native KV pool")
+    current = times[:, 0] == packet["query_time"]
     fixed = [torch.where(current & (modes == modality))[0] for modality in (0, 1)]
     quotas = [budget - len(slots) for budget, slots in zip(budgets, fixed)]
     if any(quota < 0 for quota in quotas):
@@ -101,8 +102,6 @@ def calibrate_reward(reward, rows, revision, cfg):
                 history, fixed, quotas = partition_observation_slots(
                     packet, index, modes, [budgets[0], budgets[2]])
                 times = packet["times"][index]
-                if (times != times[:, :1]).any():
-                    raise ValueError("Native slot contains scorer cells from different times")
                 selected = []
                 for modality, quota in enumerate(quotas):
                     pool = history[modes[history] == modality]

@@ -11,7 +11,6 @@ reward_weights: [0.3333333333333333, 0.3333333333333333, 0.3333333333333333]
 # FIFO calibration on the training split before the first GRPO update.
 calibration_queries_per_task: 8
 calibration_draws: 4
-local_tactile_reward_mode: last_observed
 budget_choices: [[1024, 256, 512], [2048, 256, 1024]]
 group_size: 4
 gradient_accumulation_frames: 4
