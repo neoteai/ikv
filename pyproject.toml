@@ -28,6 +28,7 @@ dependencies = [
     "opencv-python",
     "pandas",
     "pyarrow>=20,<22",
+    "h5py",
     "websockets",
     "msgpack",
     "tqdm",
@@ -73,6 +74,8 @@ exclude = ["ikv_runtime.tests*"]
 "training.parallel_scorer" = ["rl.example.yaml", "sensors.json"]
 "training.memory" = ["prompts/*.txt"]
 "n0_twam.preprocessing" = ["sys2_prompt.txt"]
+"other_models_ikv" = ["README.md", "dm05/LICENSE", "dm05/README.md", "dm05/model.py", "dm05/upstream.patch",
+                      "vpp2_hwm/README.md", "vpp2_hwm/manifest.json", "vpp2_hwm/*.patch"]
 "other_models_ikv.lingbot_va" = ["upstream.patch", "README.md"]
 "evaluations.neosim_mem" = ["prompts.json", "neosim.patch", "simulator/envs/*.py", "simulator/envs/robot/*.py", "simulator/task_config/*.yml"]
 
