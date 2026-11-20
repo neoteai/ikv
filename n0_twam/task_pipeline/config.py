@@ -181,6 +181,7 @@ def training_config(task, mode, world_size, *, require_ready=True):
         if task.get("rgb_only") or "ikv_capacity" in task["features"]:
             raise ValueError("Choose one budget recipe for the task")
         cfg.kv_retention = dict(cfg.kv_retention)
+        cfg.ikv_fixed_action_window = True
         cfg.kv_retention.update(video_capacity=observation_frames * 64 * len(cfg.obs_cam_keys),
                                 tactile_capacity=observation_frames * 16 * len(cfg.tactile_keys))
         cfg.ikv_train_capacity = sum(cfg.kv_retention[key] for key in

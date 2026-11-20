@@ -264,10 +264,16 @@ def sample_ikv_capacity(memory, device, retention):
             raise ValueError("v2 min_capacity must reserve one slot per active modality")
     sampled = int(torch.randint(minimum, maximum + 1, (1,), device=device))
     config["sampled_capacity"] = sampled
+    if retention.version != 2:
+        return sampled, retention
     # Reserve one slot in each enabled modality, then allocate remaining sampled
     # slots in proportion to configured modality slack. No trajectory metadata
     # enters the budget decision; an oversized current phase fails explicitly.
     reserved = [int(limit > 0) for limit in limits]
+    if config.get("fixed_action_window", False):
+        reserved[1] = retention.action_capacity
+        if minimum < sum(reserved):
+            raise ValueError("Minimum capacity cannot hold the fixed action window")
     slack = [limit - base for limit, base in zip(limits, reserved)]
     total_slack = sum(slack)
     extra = sampled - sum(reserved)

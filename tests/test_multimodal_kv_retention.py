@@ -262,3 +262,15 @@ def test_sampled_rgb_action_capacity_keeps_tactile_disabled():
         assert sampled.tactile_capacity == 0
         assert sampled.video_capacity + sampled.action_capacity == capacity
         assert sampled.video_capacity > 0 and sampled.action_capacity > 0
+
+
+def test_sampling_observation_capacity_preserves_action_window():
+    from n0_twam.models.ikv_training import sample_ikv_capacity
+
+    cfg = RetentionConfig(version=2, video_capacity=12, action_capacity=6, tactile_capacity=6)
+    memory = {"config": {"capacity": 24, "min_capacity": 12, "sample_capacity": True,
+                         "fixed_action_window": True}}
+    for _ in range(20):
+        total, sampled = sample_ikv_capacity(memory, "cpu", cfg)
+        assert sampled.action_capacity == 6
+        assert sampled.video_capacity + sampled.tactile_capacity == total - 6
