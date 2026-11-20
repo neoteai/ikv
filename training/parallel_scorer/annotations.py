@@ -132,6 +132,7 @@ def main():
                 media = [str((root / mapping.get(v["path"], v["path"])).resolve()) for v in row["views"]]
                 name = trajectory_splits[episode]
                 splits[name].append(dict(shard=str(path.resolve()), group=group, row=index,
+                                         id=f"{episode}:q{row['source_frame_ids'][-1]}",
                                          episode_id=episode, media=media))
     for path in {p for rows in splits.values() for row in rows for p in row["media"]}:
         if not Path(path).is_file():

@@ -16,11 +16,24 @@ def main():
     if a.encoder_state:encoder.restore(torch.load(a.encoder_state,map_location="cpu",weights_only=True))
     with torch.inference_mode(),(out/"manifest.jsonl").open("w") as stream:
         for r in records(a.manifest):
+            metadata = {}
+            if "shard" in r:
+                from .annotations import sensor_map
+                metadata["sensor_to_id"] = sensor_map()
+            query_id = r.get("id")
+            if query_id is None and "shard" in r:
+                from .annotations import read_query
+                frame = read_query(r)["current_source_frame"]
+                query_id = f"{r['episode_id']}:q{frame}"
+            if not query_id:
+                raise ValueError("Feature caching requires a query ID")
             packet=encoder.record(r)
             packet={k:v.cpu() if torch.is_tensor(v) else v for k,v in packet.items()}
-            path=out/(hashlib.sha256(r["id"].encode()).hexdigest()+".pt")
+            path=out/(hashlib.sha256(query_id.encode()).hexdigest()+".pt")
+            if path.exists():
+                raise ValueError(f"Duplicate query ID: {query_id}")
             torch.save(packet,path)
-            stream.write(json.dumps(dict(id=r["id"],episode_id=r["episode_id"],
-                        feature_path=str(path.resolve()),encoder_revision=a.revision))+"\n")
+            stream.write(json.dumps(dict(id=query_id,episode_id=r["episode_id"],
+                        feature_path=str(path.resolve()),encoder_revision=a.revision, **metadata))+"\n")
             stream.flush()
 if __name__=="__main__":main()

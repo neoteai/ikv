@@ -34,6 +34,11 @@ def main():
             raise ValueError("Raw annotation and positional sensor manifests cannot be mixed")
         from .annotations import sensor_map
         sensor_metadata["sensor_to_id"] = sensor_map()
+    if not a.raw_model and any("sensor_to_id" in row for row in train + val):
+        mapping = train[0].get("sensor_to_id")
+        if not mapping or any(row.get("sensor_to_id") != mapping for row in train + val):
+            raise ValueError("Feature manifests must share a sensor mapping")
+        sensor_metadata["sensor_to_id"] = mapping
     updates_per_epoch=(len(train)+a.accumulate-1)//a.accumulate
     epochs=a.epochs if a.epochs is not None else (a.max_updates+updates_per_epoch-1)//updates_per_epoch
     if epochs<1:raise ValueError("epochs must be positive")

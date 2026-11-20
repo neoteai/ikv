@@ -19,6 +19,20 @@ The manifest builder matches MP4 files by byte length and SHA-256. If your media
 
 The default recipe runs 16,000 optimizer updates. Historical patch labels supervise a half mean-squared error on sigmoid scores and a pairwise ranking loss with weight 0.1. Each query contributes equally. The sampler draws 4,096 pairs per query and discards equal-label pairs. Use `--resume` with the same output directory to restore the optimizer, data cursor and RNG state.
 
+For repeated SFT runs with frozen encoders, cache each split once:
+
+```bash
+for split in train validation; do
+  python -m training.parallel_scorer.prepare \
+    --manifest "manifests/$split.jsonl" --model "$QWEN_MODEL" \
+    --revision "$QWEN_REVISION" --output "features/$split"
+done
+
+python -m training.parallel_scorer.train \
+  --manifest features/train/manifest.jsonl --validation features/validation/manifest.jsonl \
+  --revision "$QWEN_REVISION" --output runs/scorer-cached
+```
+
 ## Executor-guided GRPO
 
 Start with the supervised scorer and a frozen Stage 1 N0-TWAM executor. Each training record pairs a scorer feature packet with an expert latent batch, a subsequent prediction target, and the mapping from native KV slots to scorer patches. Each RGB slot uses its matching patch. Each tactile slot averages its aligned 2 × 2 block from the same sensor and frame.
