@@ -4,8 +4,9 @@ manifest: DATA/rl-aligned.jsonl
 output: RUN/parallel-rl-new
 device: cuda:0
 n0_device: cuda:1
-n0_config: n0_twam.configs.twam_posttrain_cfg:twam_posttrain_cfg
-n0_checkpoint: WEIGHTS/n0-twam-sparse
+n0_resolved_config: RUN/stage1/resolved_config.json
+n0_checkpoint: RUN/stage1/checkpoint_step_2000/transformer
+local_tactile_reward_mode: last_observed
 reward_weights: [0.3333333333333333, 0.3333333333333333, 0.3333333333333333]
 # FIFO calibration on the training split before the first GRPO update.
 calibration_queries_per_task: 8
