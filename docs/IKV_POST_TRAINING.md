@@ -64,6 +64,6 @@ torchrun --standalone --nproc-per-node=1 -m training.executor_guided \
 ```
 
 Set the three budgets in native KV slots for the task's camera and tactile
-layout. The example runs 2,000 optimizer updates. Each checkpoint contains
+layout. The NeoSim-MEM examples use 24 frames of observation capacity, including the current frame. Each RGB view contributes 1,536 slots and each tactile sensor contributes 384 slots. For the single-arm tasks the video/action/tactile budgets are `3072 512 768`; for the dual-arm tasks they are `4608 512 1536`. The example runs 2,000 optimizer updates. Each checkpoint contains
 the adapted transformer and records the scorer digest and budgets in
 `train_meta.json`. Use the same scorer and budgets for inference.

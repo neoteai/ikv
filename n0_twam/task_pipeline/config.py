@@ -174,6 +174,17 @@ def training_config(task, mode, world_size, *, require_ready=True):
     cfg.use_ikv_training = ikv
     cfg.kv_cache_policy = 'global' if ikv else 'fifo'
     cfg.ikv_train_capacity = int(task.get('features', {}).get('ikv_capacity', 4096))
+    observation_frames = task.get("features", {}).get("observation_budget_frames")
+    if ikv and observation_frames is not None:
+        if type(observation_frames) is not int or observation_frames < 1:
+            raise ValueError("observation_budget_frames must be a positive integer")
+        if task.get("rgb_only") or "ikv_capacity" in task["features"]:
+            raise ValueError("Choose one budget recipe for the task")
+        cfg.kv_retention = dict(cfg.kv_retention)
+        cfg.kv_retention.update(video_capacity=observation_frames * 64 * len(cfg.obs_cam_keys),
+                                tactile_capacity=observation_frames * 16 * len(cfg.tactile_keys))
+        cfg.ikv_train_capacity = sum(cfg.kv_retention[key] for key in
+                                     ("video_capacity", "action_capacity", "tactile_capacity"))
     cfg.ikv_train_block_size = int(task.get('features', {}).get('ikv_block_size', 64))
     cfg.ikv_train_compact_attention = bool(ikv and (task.get('features', {}).get('ikv_compact_attention', False) or os.environ.get('IKV_COMPACT_ATTENTION') == '1'))
     cfg.ikv_train_compact_max_packed_keys = int(os.environ.get('IKV_COMPACT_MAX_PACKED_KEYS', task.get('features', {}).get('ikv_compact_max_packed_keys', 65536)))

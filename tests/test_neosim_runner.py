@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from evaluations.neosim_mem.run import TASK_ARMS, main, summarize
-from n0_twam.task_pipeline.config import load_task
+from n0_twam.task_pipeline.config import load_task, training_config
 
 
 @pytest.mark.parametrize("model,prefix,task,dual,isolated", [
@@ -67,3 +67,9 @@ def test_training_matches_evaluation_task(task, tmp_path, monkeypatch):
     assert robot["arms"] == TASK_ARMS[task]
     assert len(robot["cameras"]) == 1 + robot["arms"]
     assert len(robot["tactile"]) == 2 * robot["arms"]
+    cfg = training_config(training, "ikv", 1, require_ready=False)
+    limits = cfg.kv_retention
+    assert limits["video_capacity"] == 24 * 64 * len(robot["cameras"])
+    assert limits["tactile_capacity"] == 24 * 16 * len(robot["tactile"])
+    assert cfg.ikv_train_capacity == sum(limits[key] for key in
+                                         ("video_capacity", "action_capacity", "tactile_capacity"))

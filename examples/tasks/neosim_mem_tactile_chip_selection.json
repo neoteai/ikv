@@ -9,7 +9,7 @@
   "robot": "neosim/franka.json",
   "runtime": "neosim/runtime.json",
   "features": {
-    "ikv_capacity": 4096,
-    "tactile_semantic_backend": "dinov2"
+    "tactile_semantic_backend": "dinov2",
+    "observation_budget_frames": 24
   }
 }
