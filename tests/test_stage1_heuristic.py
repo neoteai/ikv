@@ -8,19 +8,20 @@ from test_global_kv_retention import rows, append
 def policy(**kw):
     cfg=dict(version=2,video_capacity=4,action_capacity=2,tactile_capacity=4,
              seed=42)
+    cfg["task_reference_dino"] = (1., 0.)
     cfg.update(kw)
     return make_retention_policy(10,"cpu",RetentionConfig(**cfg))
 
-def test_visual_screenshot_exact_and_contact_decay():
+def test_visual_contact_increases_with_duration():
     p=policy();mask=torch.zeros(10,dtype=torch.bool)
     slots,_=append(p,mask,rows([0,8],dino=torch.eye(2)))
     p.data["contact_duration"][slots]=torch.tensor([0.,8.])
     p.observe_dense(torch.eye(2),torch.tensor([0.,8.]),torch.ones(2))
-    expected=torch.tensor([(torch.exp(torch.tensor(-1.))+1+1),
-                           (1+torch.exp(torch.tensor(-1.))+1)])
+    expected=torch.tensor([(torch.exp(torch.tensor(-1.))+1),
+                           (2-torch.exp(torch.tensor(-1.)))])
     torch.testing.assert_close(p.heuristic_scores(slots,t0=8),expected)
     p.data["contact_duration"][slots[0]]=16
-    assert p.heuristic_scores(slots,t0=8)[0]<expected[0]
+    assert p.heuristic_scores(slots,t0=8)[0]>expected[0]
 
 def test_tactile_has_independent_class_recency():
     p=policy();mask=torch.zeros(10,dtype=torch.bool)
@@ -29,7 +30,7 @@ def test_tactile_has_independent_class_recency():
     later=rows([8],kind=2);later["neoforce"]=torch.tensor([[0.,1.]])
     append(p,mask,later)
     e=torch.exp(torch.tensor(-1.))
-    torch.testing.assert_close(p.heuristic_scores(slots,t0=8),torch.tensor([e+1,2*e]))
+    torch.testing.assert_close(p.heuristic_scores(slots,t0=8),torch.tensor([e+1,e]))
     assert p.history.clock is None
 
 def test_predictions_and_missing_features_have_zero_content_bonus():
@@ -43,7 +44,7 @@ def test_predictions_and_missing_features_have_zero_content_bonus():
 def test_inference_has_no_mix_and_does_not_use_global_rng():
     p=policy()
     mask=torch.zeros(10,dtype=torch.bool)
-    slots,_=append(p,mask,rows([0,1,2],dino=torch.eye(3)))
+    slots,_=append(p,mask,rows([0,1,2],dino=torch.tensor([[1.,0.],[0.,1.],[-1.,0.]])))
     state=torch.random.get_rng_state().clone()
     a=p.scores(slots,t0=8)
     torch.testing.assert_close(a,p.heuristic_scores(slots,t0=8))
@@ -65,7 +66,8 @@ def test_training_weights_random_reproducible_and_inference_reset():
     p=policy(); cfg={"sample_heuristic_weights":True}
     torch.manual_seed(7); set_training_heuristic(p,cfg,"cpu",0,0)
     first=p.training_weights.clone()
-    assert ((first>=0)&(first<2)).all() and not torch.equal(first,torch.ones(3))
+    assert (first >= 0).all() and not torch.equal(first, torch.ones(3))
+    torch.testing.assert_close(first.sum(), torch.tensor(3.))
     set_training_heuristic(p,cfg,"cpu",0,1)
     assert not torch.equal(first,p.training_weights)
     torch.manual_seed(7);set_training_heuristic(p,cfg,"cpu",0,0)
@@ -77,9 +79,9 @@ def test_raw_weighted_formula():
     from n0_twam.models.heuristic_score import heuristic_scores
     times=torch.tensor([0.,8.,16.])
     got=heuristic_scores(times,8,torch.tensor([1,1,0]),torch.tensor([0.,8.,50.]),
-                         torch.tensor([1.,0.,1.]),weights=(2,3,4))
+                         torch.tensor([1.,0.,1.]),weights=(2,3,4),task_similarity=torch.ones(3))
     e=torch.exp(torch.tensor(-1.))
-    torch.testing.assert_close(got,torch.tensor([2*e+3+4,2+3*e,6.]))
+    torch.testing.assert_close(got,torch.tensor([2*e+4,2+3*(1-e),6.]))
 
 def test_snapshot_restores_tactile_prototypes():
     p=policy();snapshot=p.snapshot();mask=torch.zeros(10,dtype=torch.bool)
@@ -101,10 +103,10 @@ def training_memory():
     clean=torch.tensor([True,False]*6)
     metadata=rows(phase.tolist(),dino=torch.tensor([[1.,0.]]*12))
     metadata["contact_present"]=phase>0
-    metadata["contact_duration"]=phase.float()*16
+    metadata["contact_duration"]=(5-phase.float())*16
     return dict(config=dict(capacity=4, sample_heuristic_weights=True,
                     history_cache_key=123456,
-                    retention=dict(video_capacity=2,action_capacity=1,tactile_capacity=1,
+                    retention=dict(task_reference_dino=(1.,0.),video_capacity=2,action_capacity=1,tactile_capacity=1,
                         query_weight=0.,action_query_weight=0.,tactile_query_weight=0.,
                         persistence_weight=0.,class_recency_weight=1.)),
                 layout=dict(seq=torch.zeros(12,dtype=torch.long),phase=phase,
@@ -132,7 +134,7 @@ def test_real_training_support_plan_samples_and_replays_with_cache():
 def test_training_sample_does_not_modify_inference_policy():
     from n0_twam.models.ikv_training import build_ikv_support_plan
     p=policy(); mask=torch.zeros(10,dtype=torch.bool)
-    slots,_=append(p,mask,rows([0,1,2],dino=torch.eye(3)))
+    slots,_=append(p,mask,rows([0,1,2],dino=torch.tensor([[1.,0.],[0.,1.],[-1.,0.]])))
     expected=p.scores(slots,t0=8).clone()
     build_ikv_support_plan(training_memory(),"cpu")
     assert p.training_weights is None
@@ -146,8 +148,9 @@ def test_sampled_eta_real_mot_recurrent_masked_parity_and_gradients(checkpoint):
     from n0_twam.models.ikv_training import run_ikv_training,run_ikv_masked_training
     left=tiny_model(False).mot;right=deepcopy(left)
     left.gradient_checkpointing=right.gradient_checkpointing=checkpoint
-    hidden,text,timestep,temb,rope,memory=prepared_case(4,2)
+    hidden,text,timestep,temb,rope,memory=prepared_case(4)
     memory["config"]["sample_heuristic_weights"]=True
+    memory["config"]["retention"]["task_reference_dino"] = tuple(torch.ones(memory["rows"]["dino"].shape[-1]).tolist())
     second=deepcopy(memory)
     a=hidden.detach().clone().requires_grad_()
     b=hidden.detach().clone().requires_grad_()

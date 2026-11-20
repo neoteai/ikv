@@ -31,9 +31,9 @@ def check(task, mode='baseline'):
         if not f.exists() or json.loads(f.read_text()).get('task_fingerprint') != fingerprint(task):
             errors.append('Feature build is missing or stale for this task; run prepare --stage features')
     if task.get('expected_episodes') and info.get('source_total_episodes', info['total_episodes']) != task['expected_episodes']:
-        errors.append(f'Expected {task['expected_episodes']} episodes; found {info['total_episodes']}. Download full dataset or explicitly configure a subset.')
+        errors.append(f"Expected {task['expected_episodes']} episodes; found {info['total_episodes']}. Download full dataset or explicitly configure a subset.")
     if task.get('expected_usable_episodes') and info['total_episodes'] != task['expected_usable_episodes']:
-        errors.append(f'Expected {task['expected_usable_episodes']} usable episodes; converted {info['total_episodes']}')
+        errors.append(f"Expected {task['expected_usable_episodes']} usable episodes; converted {info['total_episodes']}")
     cameras = list(task['robot']['cameras'].values())
     tactile = list(task['robot']['tactile'].values())
     if info['fps'] != 30:
@@ -45,7 +45,7 @@ def check(task, mode='baseline'):
         ep = json.loads(ep)
         idx = ep['episode_index']
         chunk = f'chunk-{idx // 1000:03d}'
-        name = f'episode_{idx:06d}_0_{ep['length']}.pth'
+        name = f"episode_{idx:06d}_0_{ep['length']}.pth"
         reference = None
         for key in cameras:
             f = root / 'latents' / chunk / key / name
@@ -74,7 +74,7 @@ def check(task, mode='baseline'):
                 f = root / 'ikv_index' / chunk / name
                 try:
                     index_payload = load_dense_index(f, camera_keys=cameras, patch_size=[1, 2, 2], grid_shape=grid, latent_frame_ids=reference['frame_ids'], full_frames=frames, tactile_keys=tactile)
-                    if task.get('features', {}).get('tactile_semantic_backend') == 'dinov3' and 'tactile_dino_features' not in index_payload:
+                    if task.get('features', {}).get('tactile_semantic_backend') == 'dinov2' and 'tactile_dino_features' not in index_payload:
                         errors.append(f'Missing real tactile semantic sidecar {f}')
                 except (FileNotFoundError, ValueError) as e:
                     errors.append(str(e))
@@ -195,9 +195,32 @@ def snapshot(task, mode, world_size, destination):
     for f in [paths(task)['pool'] / 'norm_stat_absee.json', paths(task)['dataset'] / 'conversion.json', paths(task)['dataset'] / 'features.json', *sorted((paths(task)['dataset'] / 'meta').glob('*'))]:
         if f.is_file():
             hashes[str(f)] = hashlib.sha256(f.read_bytes()).hexdigest()
-    commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip()
+    commit = None
+    if (REPO / ".git").exists():
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
+    else:
+        from importlib.metadata import distribution
+
+        package = distribution("ikv")
+        hashes["ikv-wheel-RECORD"] = hashlib.sha256(package.read_text("RECORD").encode()).hexdigest()
     (dest / 'provenance.json').write_text(json.dumps(dict(core_commit=commit, hashes=hashes, official_revision=OFFICIAL_REVISION, effective_batch=world_size * cfg.batch_size * cfg.gradient_accumulation_steps, task_fingerprint=fingerprint(task)), indent=2))
     serve = dict(kv_cache_policy=cfg.kv_cache_policy, use_ikv_training=cfg.use_ikv_training, obs_cam_keys=cfg.obs_cam_keys, tactile_keys=cfg.tactile_keys, used_action_channel_ids=cfg.used_action_channel_ids, eval_prompt=cfg.eval_prompt, action_delta_mode='none', pi05_action_horizon=12, action_per_frame=12, use_local_tactile=True, local_tactile_mode='current', tactile_global_zero=False, norm_stat=cfg.norm_stat, ikv_train_capacity=cfg.ikv_train_capacity, kv_retention=dict(cfg.kv_retention), kv_index_dino_online=cfg.use_ikv_training, kv_semantic_encoder=dict(getattr(cfg, 'kv_semantic_encoder', {}) or {}), kv_semantic_provenance=getattr(cfg, 'kv_semantic_provenance', None), kv_index_dino_model_name_or_path=None, inverse_used_action_channel_ids=cfg.inverse_used_action_channel_ids, tactile_sensor_id_map=dict(cfg.tactile_sensor_id_map), action_norm_method=cfg.action_norm_method, norm_stat_path=cfg.norm_stat_path)
+    if task.get("prepared_tasks"):
+        for child_path in task["prepared_tasks"]:
+            child = load_task(child_path)
+            snapshot(child, mode, world_size, dest / "tasks" / child["name"])
+        return
+    if cfg.use_ikv_training and cfg.kv_semantic_encoder.get("backend", "dinov2") == "dinov2":
+        manifest = json.loads((paths(task)["dataset"] / "features.json").read_text())
+        reference = manifest.get("task_reference_dino")
+        if not reference:
+            raise ValueError("Rebuild task features to export the DINOv2 task reference")
+        serve["kv_retention"]["task_reference_dino"] = reference
+        provenance = manifest["dino_provenance"]
+        serve["kv_semantic_provenance"] = provenance
+        serve["kv_semantic_encoder"] = dict(backend="dinov2", image_size=provenance["image_size"],
+                                            dtype=provenance["dtype"].split(".")[-1])
+        serve["kv_index_dino_model_name_or_path"] = task["runtime"]["dino_model"]
     # Export the effective bounds, including upgrades of legacy percentile files.
     effective_path = dest / "norm_stat_effective.json"
     effective_path.write_text(json.dumps(cfg.norm_stat, indent=2))
@@ -255,8 +278,8 @@ def main(argv=None):
                     dict(
                         gpus=args.gpus,
                         gradient_accumulation=cfg.gradient_accumulation_steps,
-                        effective_batch=32,
-                        optimizer_updates=2000,
+                        effective_batch=args.gpus * cfg.batch_size * cfg.gradient_accumulation_steps,
+                        optimizer_updates=cfg.num_steps,
                         mode=args.mode,
                     ),
                     indent=2,

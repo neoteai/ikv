@@ -138,7 +138,8 @@ class LatentLeRobotDataset(LeRobotDataset):
         import pyarrow as pa
         import pyarrow.parquet as pq
         from lerobot.datasets.utils import hf_transform_to_torch
-        files = sorted(self.get_episodes_file_paths())
+        # Episode offsets follow metadata order, including chunk-000 fallbacks.
+        files = self.get_episodes_file_paths()
         if not files:
             raise FileNotFoundError("No local episode Parquet files")
         tables = [pq.ParquetFile(self.root / path).read() for path in files]

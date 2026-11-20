@@ -1,0 +1,20 @@
+# Production NeoSim-Mem profile: 210 successes, 70 per target slot,
+# 30 per delay and 10 per delay-by-slot combination.
+# Override --episode_num/--start_seed on CLI.
+save_dir: ./data/neosim_mem
+decimation: 1
+save_frequency: 2
+video_frequency: 4
+render_frequency: 4
+random_texture: false
+use_seed: true
+episode_num: 210
+start_seed: 0
+max_seed: 239
+sensor_type: gsmini
+gel_particle: true
+observations:
+  camera: [rgb, depth]
+  tactile: [rgb, rgb_marker, marker, depth, pose, gel_particle]
+  embodiment: [joint, ee]
+  actor: true

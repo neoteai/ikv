@@ -1,0 +1,76 @@
+--- a/wan_va/modules/model.py
++++ b/wan_va/modules/model.py
+@@ -1,3 +1,4 @@
++from contextlib import nullcontext
+ # Copyright 2024-2025 The Robbyant Team Authors. All rights reserved.
+ import math
+ from copy import deepcopy
+@@ -440,7 +441,10 @@
+             query = apply_rotary_emb(query, rotary_emb)
+             key = apply_rotary_emb(key, rotary_emb)
+         slots = None
+-        if kv_cache is not None and kv_cache['k'] is not None:
++        memory = getattr(self, 'ikv_memory', None)
++        if memory is not None:
++            key, value = memory.layer(self.ikv_layer, key, value)
++        elif kv_cache is not None and kv_cache['k'] is not None:
+             slots = self.update_cache(cache_name,
+                                       key,
+                                       value,
+@@ -454,7 +458,7 @@
+ 
+         hidden_states = self.attn_op(query, key, value)
+ 
+-        if update_cache == 0:
++        if update_cache == 0 and memory is None:
+             if kv_cache is not None and kv_cache['k'] is not None:
+                 self.restore_cache(cache_name, slots)
+ 
+@@ -857,13 +861,16 @@
+             latent_time_steps, dtype=latent_hidden_states.dtype)
+         timestep_proj = timestep_proj.unflatten(2, (6, -1))  # B L 6 C
+ 
+-        for block in self.blocks:
+-            latent_hidden_states = block(latent_hidden_states,
+-                                         text_hidden_states,
+-                                         timestep_proj,
+-                                         rotary_emb,
+-                                         update_cache=update_cache,
+-                                         cache_name=cache_name)
++        memory = getattr(self.blocks[0].attn1, "ikv_memory", None)
++        frames = input_dict["noisy_latents"].shape[2]
++        with memory.forward(action_mode, update_cache, frames) if memory is not None else nullcontext():
++            for block in self.blocks:
++                latent_hidden_states = block(latent_hidden_states,
++                                             text_hidden_states,
++                                             timestep_proj,
++                                             rotary_emb,
++                                             update_cache=update_cache,
++                                             cache_name=cache_name)
+         temb_scale_shift_table = self.scale_shift_table[None] + temb[:, :, None, ...]
+         shift, scale = rearrange(temb_scale_shift_table,
+                                  'b l n c -> b n l c').chunk(2, dim=1)
+--- a/wan_va/wan_va_server.py
++++ b/wan_va/wan_va_server.py
+@@ -372,6 +372,8 @@
+         latents_std = torch.tensor(self.vae.config.latents_std).to(mu.device)
+         mu_norm = self.normalize_latents(mu, latents_mean, 1.0 / latents_std)
+         video_latent = torch.cat(mu_norm.split(1, dim=0), dim=-1)
++        if getattr(self, "ikv_memory", None) is not None:
++            self.ikv_memory.observe(images, video_latent.shape[2])
+         return video_latent.to(self.device)
+ 
+     def _reset(self, prompt=None):
+@@ -409,6 +411,12 @@
+                                             device=self.device,
+                                             batch_size = 2 if self.use_cfg else 1
+                                             )
++
++        if os.environ.get("IKV_SCORER_ENDPOINT"):
++            from other_models_ikv.lingbot_va.serving import PolicyMemory
++            if getattr(self, "ikv_memory", None) is not None:
++                self.ikv_memory.client.call("release")
++            self.ikv_memory = PolicyMemory(self, prompt)
+ 
+         self.action_mask = torch.zeros([self.job_config.action_dim]).bool()
+         self.action_mask[self.job_config.used_action_channel_ids] = True

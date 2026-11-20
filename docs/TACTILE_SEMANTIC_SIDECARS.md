@@ -1,12 +1,12 @@
 # Native tactile semantic sidecars
 
-Set `features.tactile_semantic_backend="dinov3"` for native tactile content features. The sole heuristic uses the 0.75 prototype
+Set `features.tactile_semantic_backend="dinov2"` for native tactile content features. The sole heuristic uses the 0.75 prototype
 gate and no random score mixing; see [the formula contract](HEURISTIC_SPARSE_KV.md).
 
 The builder reads native tactile RGB, runs the same frozen DINO encoder used for
 visual indexing, and pools each sensor to a 4x4 grid matching 8x8 tactile VAE
 latents with 2x2 transformer patches. Features are detached metadata, never added
-to latent content or Q/K/V. The cache records `dinov3-native-rgb`; it does not
+to latent content or Q/K/V. The cache records `dinov2-native-rgb`; it does not
 claim to be a NeoForce model output.
 
 The sidecar stores tactile features as [world frame, sensor, 16 patches, D].

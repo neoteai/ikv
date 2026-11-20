@@ -23,14 +23,14 @@ def test_no_position_or_action_vectors_in_index():
 
 
 @pytest.mark.parametrize("kind", [0, 2])
-def test_query_usage_changes_victims_in_sensory_modalities(kind):
+def test_heuristic_recency_is_independent_of_attention_usage(kind):
     p = policy(time_weight=0)
     mask = torch.zeros(6, dtype=torch.bool)
     slots, _ = append(p, mask, rows([0, 1], kind=kind))
     p.data["query_mass"][slots] = torch.tensor([.9, .1])
     p.data["query_exposure"][slots] = 1
     _, victims = p.plan(mask, 1, rows([2], kind=kind))
-    assert victims.tolist() == [int(slots[1])]
+    assert victims.tolist() == [int(slots[0])]
     assert len(victims) == 1  # cannot borrow another modality's free budget
 
 
@@ -71,14 +71,16 @@ def test_content_support_once_per_time_not_elapsed_gap_or_patch_count():
 
 def test_class_recency_uses_last_observed_time_within_each_dino_class():
     p = policy(video_capacity=3, time_weight=0, class_recency_weight=1,
-               class_recency_scale=2, query_weight=0)
+               class_recency_scale=8, task_reference_dino=(1., 1.), query_weight=0)
     mask = torch.zeros(7, dtype=torch.bool)
     features = torch.tensor([[1., 0.], [0., 1.], [0., 1.]])
     slots, _ = append(p, mask, rows([1, 1, 10], dino=features))
     p.observe_dense(features, torch.tensor([1., 1., 10.]), torch.ones(3))
     scores = p.scores(slots)
-    torch.testing.assert_close(scores[[0, 2]], torch.ones(2))
-    torch.testing.assert_close(scores[1], torch.exp(torch.tensor(-4.5)))
+    decay = torch.exp(torch.tensor(-9 / 8))
+    similarity = 2 ** -0.5
+    expected = torch.stack((decay + similarity, decay * (1 + similarity), torch.tensor(1 + similarity)))
+    torch.testing.assert_close(scores, expected)
     assert p.components(slots)["visual"].eq(0).all()
     assert p.components(slots)["persistence"].eq(0).all()
     _, victims = p.plan(mask, 1, rows([11], dino=features[2:]))
@@ -87,14 +89,14 @@ def test_class_recency_uses_last_observed_time_within_each_dino_class():
 
 def test_class_recency_does_not_count_duplicate_patches_or_predictions():
     p = policy(video_capacity=2, time_weight=0, class_recency_weight=1,
-               class_recency_scale=2, query_weight=0)
+               class_recency_scale=8, task_reference_dino=(1., 1.), query_weight=0)
     mask = torch.zeros(6, dtype=torch.bool)
     slots, _ = append(p, mask, rows([1, 1], dino=torch.tensor([[1., 0.], [0., 1.]])))
     p.observe_dense(torch.tensor([[1., 0.]] * 20 + [[0., 1.]]),
                     torch.tensor([1.] * 21), torch.ones(21))
     p.observe_dense(torch.tensor([[0., 1.]]), torch.tensor([5.]), torch.ones(1))
     torch.testing.assert_close(p.components(slots)["class_recency"],
-                               torch.tensor([1., torch.exp(torch.tensor(-2.)).item()]))
+                               torch.tensor([1., torch.exp(torch.tensor(-0.5)).item()]))
     assert p.history.duration.tolist() == [1., 2.]
     predicted = rows([6], dino=torch.tensor([[0., 1.]]))
     predicted["observation_flag"][:] = False
@@ -149,7 +151,7 @@ def test_full_model_v2_training_with_dense_history_and_frame_contacts():
     data["latent_dict"]["dense_dino_features"] = torch.ones(1, 3, 4, 2)
     data["latent_dict"]["frame_neoforce_features"] = torch.tensor([[[1., 0.], [0., 0.], [0., 1.]]])
     data["ikv_training"] = dict(capacity=12, retention=dict(
-        version=2, video_capacity=4, action_capacity=4, tactile_capacity=4))
+        version=2, video_capacity=4, action_capacity=4, tactile_capacity=4, task_reference_dino=(1., 1.)))
     output = model(data, train_mode=True)
     loss = original_loss().compute_loss(data, output)["total_loss"]
     loss.backward()
@@ -163,7 +165,7 @@ def test_v2_serving_dense_history_and_rollback():
     from test_global_kv_retention import model_input, cache_snapshot, assert_cache_equal
     model = tiny_model(False)
     model.configure_global_retention("test", version=2, video_capacity=8,
-                                     action_capacity=8, tactile_capacity=8)
+                                     action_capacity=8, tactile_capacity=8, task_reference_dino=(1., 0.))
     def data(t):
         value = model_input(t)
         value["kv_index"] = {"dino": torch.tensor([[1.,0.], [0.,1.], [1.,0.], [0.,1.]])}
@@ -190,8 +192,8 @@ def test_v2_server_broadcasts_frame_contacts_without_visual_rows():
     from test_contact_pair_server import inputs
     server, forward, index, video, tactile, packet = inputs()
     server.job_config.kv_retention = {"version": 2}
-    packet.pop("visual_rows")
-    server._attach_observed_contact_pairs({"contact_index": packet}, forward, index, video, tactile)
+    assert "visual_rows" not in packet
+    server._attach_frame_contacts({"contact_index": packet}, forward, index, video, tactile)
     neo = forward["latent_res_lst"]["kv_index"]["neoforce"]
     torch.testing.assert_close(neo, torch.tensor([[3.,4.],[3.,4.],[5.,6.],[5.,6.]]))
     assert torch.equal(forward["latent_res_lst"]["tactile_kv_index"]["neoforce"], packet["neoforce"])
@@ -212,7 +214,7 @@ def test_v2_evicts_low_score_then_oldest_on_tie(monkeypatch):
 
 def test_history_host_decisions_preserve_ties_seen_slots_and_durations():
     c = RetentionConfig(version=2, video_capacity=2, action_capacity=2,
-                        tactile_capacity=2, content_capacity=2, content_threshold=0.9)
+                        tactile_capacity=2, content_capacity=2, content_threshold=0.75)
     h = ContentHistory(c, "cpu")
     h.observe(torch.tensor([[1., 0.], [1., 0.], [0., 1.]]),
               torch.zeros(3), torch.tensor([1., 3., 2.]))

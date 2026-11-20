@@ -4,7 +4,7 @@
   "source": "${TASK_SOURCE}",
   "prompt": "Remember which USB slot is highlighted. After the highlight disappears and the waiting period ends, insert the USB into that same slot.",
   "seed": 42,
-  "action_labels": "unavailable",
+  "action_labels": "next_observation",
   "expected_episodes": 210,
   "robot": {
     "name": "neosim_franka",
@@ -35,9 +35,11 @@
   "runtime": {
     "work_root": "${TASK_WORK_ROOT}",
     "base_checkpoint": "${BASE_CHECKPOINT}",
-    "dino_model": "${DINO_MODEL}"
+    "dino_model": "${DINO_MODEL}",
+    "task_reference_image": "${TASK_REFERENCE_IMAGE}"
   },
   "features": {
-    "ikv_capacity": 4096
+    "ikv_capacity": 4096,
+    "tactile_semantic_backend": "dinov2"
   }
 }

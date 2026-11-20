@@ -51,10 +51,11 @@ def test_cold_mixed_layout_retains_tactile_without_false_visual_pair():
     server,forward,index,visual,tactile,pairs=inputs()
     tactile["tactile_global_latent"]=tactile["tactile_global_latent"][:,:,:,0:1]
     pairs={key:value[[0,2]] for key,value in pairs.items()}
-    server._attach_observed_contact_pairs(
-        {"contact_pairs":pairs},forward,index,visual,tactile,cold_seed_frames=1)
+    server._attach_frame_contacts(
+        {"contact_index":pairs},forward,index,visual,tactile,cold_seed_frames=1)
     tail=forward["latent_res_lst"]["tactile_kv_index"]
     torch.testing.assert_close(tail["neoforce"],pairs["neoforce"])
-    assert tail["dino"].eq(0).all()
-    assert pairs["visual_rows"].tolist()==[0,1]
+    visual_index = forward["latent_res_lst"]["kv_index"]
+    assert visual_index["contact_present"].tolist() == [False, False, True, True]
+    torch.testing.assert_close(visual_index["neoforce"][2:], pairs["neoforce"].mean(0).expand(2, -1))
     assert forward["action_res_lst"]["tactile_kv_index"] is tail

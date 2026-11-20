@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 import time
 import torch
-from .selection import VERSION, replay, scorer_to_native
+from .selection import ARCHIVE_VERSION as VERSION, archive_replay, scorer_to_native
 from .sidecar import sha256, verify_encoder
 from .feature_cache import episode_features, extract, CANONICAL_IMAGE_BATCH,encoder_environment
 from training.parallel_scorer.encoders import QwenEncoders
@@ -80,9 +80,9 @@ def main():
                     modalities=torch.zeros(n*192,dtype=torch.long),
                     sensors=torch.arange(3).repeat_interleave(64).repeat(n),
                     query_time=float(times[n-1]),ids=list(range(n*192)),encoder_revision=revision)
-                scores=scorer.score(packet,{0:0,1:0})["scores"]
+                scores=scorer.logits(packet).cpu()
                 return scorer_to_native(scores.reshape(n,3,8,8)).flatten()
-            selected=replay(frames,score_prefix)
+            selected=archive_replay(frames,score_prefix)
             data=dict(version=VERSION,chunk_size=2,selected=selected,frame_ids=anchors,cameras=cameras,
                 budgets=binding["budgets"],scorer_sha256=binding["scorer_sha256"],
                 binding_sha256=sha256(bp),latent_sha256=sources,feature_cache_key=feature_key)

@@ -18,10 +18,11 @@ import torch.nn.functional as F
 class RetentionConfig:
     history_storage: str = "evict"
     archive_max_bytes: int = 8 * 1024**3
-    archive_overflow: str = "error"
+    archive_overflow: str = "auto"
     archive_directory: str = ""
     version: int = 2
     score_backend: str = "formula"
+    task_reference_dino: tuple = ()
     formula_variant: str = "stage1_heuristic"
     random_weight: float = 0.0
     sys2_endpoint: str = ""
@@ -63,9 +64,9 @@ class RetentionConfig:
                 self.formula_variant != "stage1_heuristic" or self.random_weight != 0.0
                 or self.class_recency_scale != 8 or self.content_threshold != 0.75):
             raise ValueError("formula uses stage1_heuristic: threshold 0.75, decay 8, no random mixing")
-        if self.score_backend not in ("formula", "qwen_sys2"):
+        if self.score_backend not in ("formula", "parallel", "qwen_sys2"):
             raise ValueError("score_backend must be formula or qwen_sys2")
-        if self.score_backend == "qwen_sys2":
+        if self.score_backend in ("parallel", "qwen_sys2"):
             if self.version != 2 or self.history_storage != "cpu_archive":
                 raise ValueError("qwen_sys2 requires v2 CPU history archive")
             if not self.sys2_endpoint or not self.sys2_task.strip():
@@ -74,8 +75,12 @@ class RetentionConfig:
                 raise ValueError("sys2_timeout must be positive")
         if self.history_storage not in ("evict", "cpu_archive"):
             raise ValueError("history_storage must be evict or cpu_archive")
-        if self.archive_overflow not in ("error", "disk"):
-            raise ValueError("archive_overflow must be error or disk")
+        if self.archive_overflow == "auto":
+            object.__setattr__(self, "archive_overflow", "ranked" if self.score_backend == "parallel" else "error")
+        if self.archive_overflow not in ("error", "disk", "ranked"):
+            raise ValueError("Unknown archive overflow policy")
+        if self.archive_overflow == "ranked" and (self.score_backend != "parallel" or self.ikv_interval_frames != 1):
+            raise ValueError("Ranked eviction requires parallel scoring at every decision")
         if isinstance(self.archive_max_bytes, bool) or not isinstance(self.archive_max_bytes, int) or self.archive_max_bytes < 1:
             raise ValueError("archive_max_bytes must be a positive integer")
         if self.history_storage == "cpu_archive":

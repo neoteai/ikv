@@ -1,4 +1,4 @@
-"""Canonical heuristic bridge: raw unit-weight inference, DINOv3, world steps."""
+"""Canonical heuristic bridge: raw unit-weight inference, DINOv2, world steps."""
 from dataclasses import dataclass
 import hashlib, importlib, math, sys
 from pathlib import Path
@@ -20,8 +20,8 @@ def _module(source_root, name):
 
 class DinoEncoder:
     def __init__(self,source_root,encoder_path,device):
-        module=_module(source_root,"n0_twam.preprocessing.dinov3")
-        self.model=module.FrozenDinoV3PatchEncoder.from_pretrained(
+        module=_module(source_root,"n0_twam.preprocessing.dinov2")
+        self.model=module.FrozenDinoV2PatchEncoder.from_pretrained(
             encoder_path,device=device,torch_dtype=torch.float32,image_size=(224,224))
         self.device=device
         self.revision=getattr(self.model,"backbone_sha256",None)
@@ -46,12 +46,14 @@ class FormulaBridge:
     this backend converts them to world/control steps using world_time_hz.
     """
     def __init__(self,source_root,encoder_path=None,device="cuda:0",*,
-                 world_time_hz,encoder=None,max_prototypes=4096):
+                 world_time_hz,task_reference_dino,encoder=None,max_prototypes=4096):
         if not math.isfinite(world_time_hz) or world_time_hz<=0:raise ValueError("Invalid world clock")
         self.source_root,self.encoder_path,self.device=source_root,encoder_path,device
         self.world_time_hz=float(world_time_hz)
         self.max_prototypes=int(max_prototypes)
         if self.max_prototypes<=0:raise ValueError("Invalid prototype cap")
+        self.task_reference_dino=torch.as_tensor(task_reference_dino).detach().cpu().float().clone()
+        self._task_cosine=_module(source_root,"n0_twam.models.heuristic_score").task_cosine
         self._heuristic=_module(source_root,"n0_twam.models.heuristic_score").heuristic_scores
         self.encoder=encoder or DinoEncoder(source_root,encoder_path,device)
         self.revision=self.encoder.revision
@@ -63,7 +65,7 @@ class FormulaBridge:
         self._prototype_cache=None
     def fork(self):
         return type(self)(self.source_root,self.encoder_path,self.device,
-            world_time_hz=self.world_time_hz,encoder=self.encoder,max_prototypes=self.max_prototypes)
+            world_time_hz=self.world_time_hz,task_reference_dino=self.task_reference_dino,encoder=self.encoder,max_prototypes=self.max_prototypes)
     @property
     def registered_frames(self):
         return tuple(sorted(self._frame_times,key=lambda f:(self._frame_times[f],f)))
@@ -154,7 +156,7 @@ class FormulaBridge:
                 novelty=torch.exp(-(last[group]-times).clamp_min(0)/8.)*((rho>=.75)&features.ne(0).any(-1))
             grids[key]=self._heuristic(times,query_time*self.world_time_hz,
                 torch.ones_like(times,dtype=torch.bool),frame.contact_duration.flatten(),
-                novelty,weights=(1.,1.,1.)).reshape(shape)
+                novelty,weights=(1.,1.,1.),task_similarity=self._task_cosine(features,self.task_reference_dino)).reshape(shape)
         self._score_cache=(query_time,grids)
         return grids
     @torch.inference_mode()
@@ -182,6 +184,6 @@ def make_scorer(config,*,world_time_hz):
         if config.get("planner_mode")=="interactive":
             raise ValueError("Formula has no Planner-feedback input; use lower_only")
         return FormulaBridge(config["source_root"],config["encoder_path"],config.get("device","cuda:0"),
-            world_time_hz=world_time_hz,max_prototypes=config.get("max_prototypes",4096))
+            world_time_hz=world_time_hz,task_reference_dino=config["task_reference_dino"],max_prototypes=config.get("max_prototypes",4096))
     if backend!="learned":raise ValueError("Unknown IKV backend")
     return ScorerBridge(config["source_root"],config["checkpoint"],config["encoder_path"],config.get("device","cuda:0"))

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import torch
 from functools import lru_cache
-from .selection import VERSION
+from .selection import ARCHIVE_VERSION as VERSION
 
 
 def sha256(path):

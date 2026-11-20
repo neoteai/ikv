@@ -1,0 +1,18 @@
+# Formal ARX-5 memory collection. 120 Hz physics, 30 Hz saved observations.
+save_dir: ./data/neosim_mem
+decimation: 1
+save_frequency: 4
+video_frequency: 4
+render_frequency: 4
+random_texture: false
+use_seed: true
+episode_num: 210
+start_seed: 0
+max_seed: 359
+sensor_type: gsmini
+gel_particle: true
+observations:
+  camera: [rgb, depth]
+  tactile: [rgb, rgb_marker, marker, depth, pose, gel_particle, contact_force]
+  embodiment: [joint, ee]
+  actor: true

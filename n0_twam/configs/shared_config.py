@@ -10,7 +10,7 @@ twam_shared_cfg.patch_size = (1, 2, 2)
 twam_shared_cfg.kv_cache_policy = 'global'
 twam_shared_cfg.kv_retention = dict(top_k=128, time_scale=8.0, contact_weight=1.0, visual_weight=1.0, time_weight=1.0, query_weight=1.0, repetition_weight=1.0, action_scale=0.1, query_samples=16, seed=0)
 twam_shared_cfg.kv_index_dino_online = True
-twam_shared_cfg.kv_index_dino_model_name_or_path = 'facebook/dinov3-vitl16-pretrain-lvd1689m'
+twam_shared_cfg.kv_index_dino_model_name_or_path = None
 twam_shared_cfg.kv_index_dino_device = 'cpu'
 twam_shared_cfg.kv_index_dino_image_size = (224, 224)
 twam_shared_cfg.kv_index_predicted_dino = True

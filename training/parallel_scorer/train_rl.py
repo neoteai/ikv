@@ -52,6 +52,19 @@ def validate_map(values,total,target_count,packet,modality):
     if (packet["modalities"][v]!=modality).any():raise ValueError("Map modality mismatch")
     return x
 
+def partition_observation_slots(packet,index,modes,budgets):
+    times = packet["times"][index]
+    current = times == packet["query_time"]
+    if (times > packet["query_time"]).any() or (current.any(-1) != current.all(-1)).any():
+        raise ValueError("A native KV slot cannot mix current, historical or future observations")
+    current = current.all(-1)
+    fixed = [torch.where(current & (modes == modality))[0] for modality in (0, 1)]
+    quotas = [budget - len(slots) for budget, slots in zip(budgets, fixed)]
+    if any(quota < 0 for quota in quotas):
+        raise ValueError("Current observations exceed the native modality budget")
+    return torch.where(~current)[0], fixed, quotas
+
+
 def native_scores(paths,maps):
     sizes=[int((m>=0).all(-1).sum()) for m in maps];offset=0;values=[]
     selected=torch.cat(paths).cpu()
@@ -62,6 +75,45 @@ def native_scores(paths,maps):
         v[loc[choice]]=1.
         values.append(v);offset+=size
     return values
+
+def calibrate_reward(reward, rows, revision, cfg):
+    """Estimate fixed channel scales on a task-stratified training subset."""
+    rng = random.Random(cfg.get("seed", 42))
+    count = int(cfg["calibration_queries_per_task"])
+    draws = int(cfg["calibration_draws"])
+    if min(count, draws) < 1:
+        raise ValueError("Calibration requires positive query and draw counts")
+    by_task = {}
+    for record in rows:
+        by_task.setdefault(record["task"], []).append(record)
+    sums = torch.zeros(3, dtype=torch.float64)
+    query_ids = []
+    for task in sorted(by_task):
+        group = by_task[task]
+        for record in rng.sample(group, min(count, len(group))):
+            query_ids.append(record["id"])
+            packet = load_record(record, revision)
+            raw = torch.load(record["n0_batch"], map_location="cpu", weights_only=True)
+            budgets = rng.choice(cfg["budget_choices"])
+            for _ in range(draws):
+                prepared = reward.prepare(raw, rng.randrange(2**31), rng.randrange(1000))
+                index, modes, maps = native_domain(packet, record, prepared, reward.trainer.patch_size)
+                history, fixed, quotas = partition_observation_slots(
+                    packet, index, modes, [budgets[0], budgets[2]])
+                times = packet["times"][index]
+                if (times != times[:, :1]).any():
+                    raise ValueError("Native slot contains scorer cells from different times")
+                selected = []
+                for modality, quota in enumerate(quotas):
+                    pool = history[modes[history] == modality]
+                    order = torch.argsort(times[pool, 0], descending=True, stable=True)
+                    selected.append(torch.cat((fixed[modality], pool[order[:quota]])))
+                visual, tactile = native_scores(selected, maps)
+                _, losses, _ = reward.evaluate(prepared, visual, budgets, tactile if len(tactile) else None)
+                sums += torch.tensor([losses[k] for k in ("video", "action", "tactile")], dtype=sums.dtype)
+    scales = (sums / (len(query_ids) * draws)).clamp_min(1e-6)
+    return dict(reward_scales=scales.tolist(), query_ids=query_ids, draws_per_query=draws)
+
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--config",required=True);a=p.parse_args()
@@ -79,13 +131,21 @@ def main():
     if world>1:dist.barrier()
     model,info=load_scorer(cfg["checkpoint"],device)
     reference=deepcopy(model).eval().requires_grad_(False)
-    reward=build_reward(cfg)
     rows=[json.loads(s) for s in Path(cfg["manifest"]).read_text().splitlines() if s.strip()]
     if not rows:raise ValueError("Empty RL manifest")
     if cfg.get("held_out_manifest"):
         from .data import check_disjoint
         held_out=[json.loads(s) for s in Path(cfg["held_out_manifest"]).read_text().splitlines() if s.strip()]
         check_disjoint(rows,held_out)
+    reward = build_reward(dict(cfg, reward_scales=cfg.get("reward_scales", [1., 1., 1.])))
+    if "reward_scales" not in cfg:
+        results = [calibrate_reward(reward, rows, info["encoder_revision"], cfg) if rank == 0 else None]
+        if world > 1:
+            dist.broadcast_object_list(results, src=0)
+        cfg["reward_scales"] = results[0]["reward_scales"]
+        reward.scales = cfg["reward_scales"]
+        if rank == 0:
+            (out / "calibration.json").write_text(json.dumps(results[0], indent=2))
     if cfg.get("group_size",4)!=4:raise ValueError("Initial group size is four")
     optimizer=torch.optim.AdamW(model.parameters(),lr=cfg.get("learning_rate",1e-5))
     rng=random.Random(cfg.get("seed",42)+rank);shuffle_rng=random.Random(cfg.get("seed",42));torch.manual_seed(cfg.get("seed",42)+rank)
@@ -105,7 +165,11 @@ def main():
         minimum=cfg.get("sensitivity_weight_min",.25),
         maximum=cfg.get("sensitivity_weight_max",4.))
     updates=0
-    for epoch in range(cfg.get("epochs",1)):
+    per_epoch=len(rows)//(world*accumulation) if world>1 else (len(rows)+accumulation-1)//accumulation
+    if not per_epoch:raise ValueError("Not enough queries for one distributed update")
+    target=cfg.get("max_updates",650)
+    if target<1:raise ValueError("max_updates must be positive")
+    for epoch in range(cfg.get("epochs",(target+per_epoch-1)//per_epoch)):
         shuffle_rng.shuffle(rows)
         usable=(len(rows)//(world*accumulation))*(world*accumulation) if world>1 else len(rows)
         if not usable:raise ValueError("Not enough queries for one distributed update")
@@ -122,15 +186,17 @@ def main():
                 noise_seed,time_index=rng.randrange(2**31),rng.randrange(1000)
                 prepared=reward.prepare(raw,noise_seed,time_index)
                 index,modes,maps=native_domain(packet,r,prepared,reward.trainer.patch_size)
-                index=index.to(device);modes=modes.to(device)
+                history,fixed,quotas=partition_observation_slots(packet,index,modes,[budgets[0],budgets[2]])
+                index=index[history].to(device);modes=modes[history].to(device)
                 with torch.no_grad(),torch.autocast("cuda",dtype=torch.bfloat16,enabled=device.startswith("cuda")):
                     model.eval();z=model(**args).float()[index].mean(-1)
                     ref=reference(**args).float()[index].mean(-1)
-                    paths=[sample_modalities(z,modes,[budgets[0],budgets[2]]) for _ in range(4)]
+                    paths=[sample_modalities(z,modes,quotas) for _ in range(4)]
                     old=torch.stack([path_logprob(z,modes,p) for p in paths])
                 rewards=[];fm=[]
                 for path in paths:
-                    v,t=native_scores(path,maps)
+                    selected=[torch.cat((fixed[modality],history[order.cpu()])) for modality,order in enumerate(path)]
+                    v,t=native_scores(selected,maps)
                     value,detail,selected=reward.evaluate(prepared,v,budgets,t if len(t) else None)
                     rewards.append(value);fm.append(detail)
                 pending.append((r,packet,index,modes,paths,old,ref,rewards))
@@ -195,7 +261,7 @@ def main():
                         sensor_to_id=info.get("sensor_to_id"),sensitivity_reference=sensitivity.reference)
                     torch.save(dict(update=updates,optimizer=optimizer.state_dict(),
                         sensitivity_reference=sensitivity.reference),out/f"optimizer-{updates}.pt")
-            if updates>=cfg.get("max_updates",2**31):
+            if updates>=target:
                 if wb:wb.finish()
                 if world>1:dist.destroy_process_group()
                 return

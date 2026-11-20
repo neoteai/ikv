@@ -113,26 +113,22 @@ def test_dense_camera_token_order_and_prediction_seed():
     assert pred["task_relevance"][16:].eq(0).all()
 
 
-def test_task_term_changes_eviction_and_ignores_predicted_action_touch():
-    cfg = RetentionConfig(version=2, video_capacity=2, action_capacity=2,
-                          tactile_capacity=2, time_weight=0, visual_weight=0,
-                          persistence_weight=0, contact_weight=0, task_weight=2.)
-    p = make_retention_policy(6, "cpu", cfg)
+def test_signed_reference_cosine_changes_eviction_only_for_observed_patches():
+    cfg = RetentionConfig(video_capacity=2, action_capacity=2, tactile_capacity=2,
+                          task_reference_dino=(1., 0.))
+    policy = make_retention_policy(6, "cpu", cfg)
     mask = torch.zeros(6, dtype=torch.bool)
-    r = rows([0., 1.])
-    r["task_relevance"] = torch.tensor([.9, .1])
-    slots, _ = append(p, mask, r)
-    assert torch.allclose(p.scores(slots), torch.tensor([1.8, .2]))
-    incoming = rows([2.])
-    incoming["task_relevance"] = torch.tensor([.5])
-    _, victims = p.plan(mask, 1, incoming)
+    features = torch.tensor([[1., 0.], [-1., 0.]])
+    times = torch.ones(2)
+    slots, _ = append(policy, mask, rows(times.tolist(), dino=features))
+    policy.observe_dense(features, times, torch.ones(2))
+    torch.testing.assert_close(policy.scores(slots), torch.tensor([2., 0.]))
+    _, victims = policy.plan(mask, 1, rows([2.]))
     assert victims.tolist() == [slots[1].item()]
-    p.data["observation_flag"][slots[0]] = False
-    assert p.scores(slots[:1]).item() == 0.
-    for kind in (1, 2):
-        p.data["kind"][slots[0]] = kind
-        p.data["observation_flag"][slots[0]] = True
-        assert p.scores(slots[:1]).item() == 0.
+    policy.data["observation_flag"][slots[0]] = False
+    assert policy.scores(slots[:1]).item() == 1.
+    policy.data["kind"][slots[0]] = 1
+    assert policy.scores(slots[:1]).item() == 0.
 
 
 def test_token_rows_cfg_relevance_and_validation():
@@ -148,7 +144,7 @@ def test_token_rows_cfg_relevance_and_validation():
     with pytest.raises(ValueError, match="task_relevance"):
         observed_index({"task_relevance": torch.tensor([float("nan")])}, 1, "cpu")
     with pytest.raises(ValueError, match="version 2"):
-        RetentionConfig(task_weight=1.)
+        RetentionConfig(version=1, task_weight=1.)
 
 
 def test_dense_sidecar_stale_backend_prompt_and_missing_relevance(tmp_path):

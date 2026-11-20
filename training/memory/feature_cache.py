@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import tempfile
-import av
 import torch
 import torch.nn.functional as F
 from PIL import Image
@@ -19,6 +18,7 @@ def encoder_environment():
 
 
 def extract(video, anchors):
+    import av
     wanted=set(map(int,anchors));images={}
     with av.open(str(video)) as reader:
         reader.streams.video[0].thread_count=2

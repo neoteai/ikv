@@ -1,5 +1,6 @@
 # Copyright 2025-2026 NeoteAI Team. All rights reserved.
 import argparse
+import json
 from contextlib import nullcontext
 import os
 import sys
@@ -50,8 +51,8 @@ class TWAM_Server:
         _tpath = os.path.join(job_config.wan22_pretrained_model_name_or_path, 'transformer')
         _is_mot = False
         try:
-            import json as _json
-            _is_mot = _json.load(open(os.path.join(_tpath, 'config.json'))).get('is_mot', False)
+            with open(os.path.join(_tpath, "config.json")) as stream:
+                _is_mot = json.load(stream).get("is_mot", False)
         except Exception:
             _is_mot = False
         if _is_mot:
@@ -73,14 +74,13 @@ class TWAM_Server:
         actually trained with, so the live norm is checked against the pool's
         per-task table instead, and ``used_action_channel_ids`` — the training
         union vs the served task's subset — is checked for containment."""
-        import json
         from pathlib import Path
         serve_task = getattr(self.job_config, 'serve_task', None)
         ns = getattr(self.job_config, 'norm_stat', None) or {}
         q01 = [float(v) for v in ns.get('q01', [])]
         q99 = [float(v) for v in ns.get('q99', [])]
         if q01 and q01 == [-1.0] * len(q01) and (q99 == [1.0] * len(q99)):
-            raise RuntimeError(f'norm_stat is the [-1, 1] placeholder — the stats file was missing when the config was imported (norm_stat_path={getattr(self.job_config, 'norm_stat_path', None)!r}). Compute the norm stats and point the config at them before serving.')
+            raise RuntimeError(f"""norm_stat is the [-1, 1] placeholder — the stats file was missing when the config was imported (norm_stat_path={getattr(self.job_config, 'norm_stat_path', None)!r}). Compute the norm stats and point the config at them before serving.""")
         problems = []
         if serve_task:
             per_path = Path(getattr(self.job_config, 'multitask_norm_path', ''))
@@ -133,10 +133,19 @@ class TWAM_Server:
                 problems.append('IKV-trained checkpoint requires global retention')
             if int(getattr(self.job_config, 'ikv_train_capacity', 0)) != meta['ikv_train_capacity']:
                 problems.append('ikv_train_capacity differs from training')
-            if RetentionConfig(**dict(getattr(self.job_config, 'kv_retention', {}))) != RetentionConfig(**meta['kv_retention']):
+            self._expected_scorer_sha256 = meta.get("parallel_scorer_sha256")
+            if self._expected_scorer_sha256:
+                live_retention = RetentionConfig(**dict(self.job_config.kv_retention))
+                trained = meta["kv_retention"]
+                if live_retention.score_backend != "parallel":
+                    problems.append("Scorer-guided checkpoint requires the parallel scorer")
+                for name in ("video_capacity", "action_capacity", "tactile_capacity"):
+                    if getattr(live_retention, name) != trained[name]:
+                        problems.append(f"{name} differs from scorer-guided training")
+            elif RetentionConfig(**dict(getattr(self.job_config, 'kv_retention', {}))) != RetentionConfig(**meta['kv_retention']):
                 problems.append('kv_retention differs from training')
         trained_semantic = meta.get('kv_semantic_provenance')
-        if trained_semantic is not None:
+        if trained_semantic is not None and not meta.get("parallel_scorer_sha256"):
             if trained_semantic != getattr(self.job_config, 'kv_semantic_provenance', None):
                 problems.append('semantic backend/assets/preprocessing differ from training')
         if problems:
@@ -458,7 +467,7 @@ class TWAM_Server:
                 raise ValueError('Qwen tactile/WAN temporal mapping mismatch')
             _, ph, pw = self.job_config.patch_size
             target = (global_latent.shape[-2] // ph, global_latent.shape[-1] // pw)
-            self._current_tactile_sys2_index = self._get_sys2_client().index(sys2_rgb, anchors, target, tactile=True, contact=obs.get('tactile_contact'), device=self.device)
+            self._current_tactile_sys2_index = self._get_sys2_client().index(sys2_rgb, anchors, target, sensors=self.job_config.tactile_keys, tactile=True, contact=obs.get('tactile_contact'), device=self.device)
         sensor_id_map = getattr(self.job_config, 'tactile_sensor_id_map', {}) or {}
         sensor_ids = torch.tensor([int(sensor_id_map.get(key, idx)) for idx, key in enumerate(self.job_config.tactile_keys)], dtype=torch.long, device=self.device)[None]
         self.tactile_first_frames = first_frames.detach()
@@ -609,7 +618,9 @@ class TWAM_Server:
             torch.arange(height, device=self.device),
             torch.arange(width, device=self.device), indexing='ij')
         position = torch.stack((hh.flatten(), ww.flatten(), torch.zeros_like(ww.flatten())), dim=1)
-        if (not torch.equal(handle['world_time_id'], ff.flatten())
+        uids = handle['token_uid']
+        if ((uids[1:] <= uids[:-1]).any()
+                or not torch.equal(handle['world_time_id'], ff.flatten())
                 or ('grid_position' in handle and not torch.equal(handle['grid_position'], position))):
             raise ValueError('predicted DINO handle does not match the generated video grid')
         if handle['observation_flag'].all():
@@ -626,14 +637,13 @@ class TWAM_Server:
         """Real RGB only; independent of the legacy motion detector."""
         encoder = getattr(self, '_kv_dino_encoder', None)
         if encoder is None:
-            from n0_twam.preprocessing.dinov3 import FrozenDinoV3PatchEncoder
             device = getattr(self.job_config, 'kv_index_dino_device', 'cpu')
             if str(device) == 'server':
                 device = self.device
             from n0_twam.preprocessing.semantic_patch import load_patch_encoder
             semantic_config = dict(getattr(self.job_config, 'kv_semantic_encoder', {}) or {})
             semantic_config.setdefault('model', getattr(self.job_config,
-                'kv_index_dino_model_name_or_path', 'facebook/dinov3-vitl16-pretrain-lvd1689m'))
+                'kv_index_dino_model_name_or_path', None))
             semantic_config.setdefault('image_size', getattr(self.job_config,
                 'kv_index_dino_image_size', (224, 224)))
             encoder = load_patch_encoder(semantic_config, device=device,
@@ -646,12 +656,12 @@ class TWAM_Server:
         return encoder
 
     def _sys2_enabled(self):
-        return dict(getattr(self.job_config, "kv_retention", {})).get("score_backend") == "qwen_sys2"
+        return dict(getattr(self.job_config, "kv_retention", {})).get("score_backend") in ("parallel", "qwen_sys2")
 
     def _get_sys2_client(self):
         from n0_twam.preprocessing.sys2 import Sys2Client
         c = dict(self.job_config.kv_retention)
-        return Sys2Client(c["sys2_endpoint"], c["sys2_task"], c.get("sys2_timeout", 300))
+        return Sys2Client(c["sys2_endpoint"], c["sys2_task"], c.get("sys2_timeout", 300), parallel=c["score_backend"] == "parallel")
 
     def _prepare_dense_observed_index(self, obs, videos):
         from n0_twam.preprocessing.kv_index import observed_index, encode_dense_dino
@@ -664,10 +674,10 @@ class TWAM_Server:
         if self._sys2_enabled():
             if obs.get('kv_index'):
                 raise ValueError('online Qwen index conflicts with supplied visual index')
-            return self._get_sys2_client().index(videos, anchors, target, device=self.device)
+            return self._get_sys2_client().index(videos, anchors, target, sensors=self.job_config.obs_cam_keys, device=self.device)
         payload = dict(obs.get('kv_index') or {})
         semantic = dict(getattr(self.job_config, 'kv_semantic_encoder', {}) or {})
-        semantic_enabled = semantic.get('backend', 'dinov3') != 'dinov3'
+        semantic_enabled = semantic.get('backend', 'dinov2') not in ('dinov2', 'dinov3')
         task_enabled = bool(dict(getattr(self.job_config, 'kv_retention', {})).get('task_weight', 0))
         if task_enabled and (not semantic_enabled) and ('task_relevance' not in payload):
             raise ValueError('task_weight requires a semantic backend or supplied patch relevance')
@@ -695,7 +705,8 @@ class TWAM_Server:
         if self._sys2_enabled():
             if any((key in obs for key in ('contact_pairs', 'contact_index', 'tactile_kv_index'))):
                 raise ValueError('Qwen tactile mode requires tactile_contact, not legacy indices')
-            if self.job_config.tactile_keys and 'tactile_contact' not in obs:
+            if (self.job_config.kv_retention['score_backend'] != 'parallel'
+                    and self.job_config.tactile_keys and 'tactile_contact' not in obs):
                 raise ValueError('Qwen tactile index requires reliable tactile_contact labels')
             return obs
         if not (self._global_index_enabled() and bool(getattr(self.job_config, 'kv_neoforce_online', False))):
@@ -712,78 +723,13 @@ class TWAM_Server:
         anchors = self._video_streaming_anchor_indices(frames, streaming_vae_warm=False if cold else None)
         _, ph, pw = self.job_config.patch_size
         th, tw = self._tactile_image_size()
-        pairs = build_online_contact_pairs(obs, encoder=encoder, anchors=anchors, camera_keys=self.job_config.obs_cam_keys, tactile_keys=self.job_config.tactile_keys, visual_grid=(self.height // (16 * ph), self.width // (16 * pw)), tactile_grid=(th // (16 * ph), tw // (16 * pw)), paired_camera=self.job_config.obs_cam_keys[0] if dict(getattr(self.job_config, 'kv_retention', {})).get('version', 2) == 2 else self.job_config.kv_contact_pair_camera_keys[0], frame_level=dict(getattr(self.job_config, 'kv_retention', {})).get('version', 2) == 2, device=self.device, min_similarity=getattr(self.job_config, 'kv_contact_min_similarity', 0.7), min_margin=getattr(self.job_config, 'kv_contact_min_margin', 0.15))
-        if dict(getattr(self.job_config, 'kv_retention', {})).get('version', 2) == 2:
-            return dict(obs, contact_index=pairs)
-        active = pairs['response'] > 0
-        paired = active & (pairs['visual_rows'] >= 0)
-        logger.info('[online-contact] cold=%s active=%s paired=%s tactile_only=%s', cold, active.sum().item(), paired.sum().item(), (active & ~paired).sum().item())
-        if cold and (active & ~paired).any():
-            logger.info('[cold-contact] unmatched=%s deferred_until_observed_grounding=True', (active & ~paired).sum().item())
-        return dict(obs, contact_pairs=pairs)
-
-    def _attach_observed_contact_pairs(self, obs, input_dict, dense_index,
-                                       video_latents, tactile_latents, *,
-                                       cold_seed_frames=0):
-        """Route caller-confirmed RGB matches into this grounding transaction.
-
-        No depth, new tokens, encoder calls, or mutation of stored historical KV.
-        This is an input boundary, not an automatic RGB contact localizer.
-        Rows of contact_pairs follow the existing tactile (sensor,F,H,W) order.
-        """
-        if dict(getattr(self.job_config, 'kv_retention', {})).get('version', 2) == 2:
-            return self._attach_frame_contacts(obs, input_dict, dense_index,
-                video_latents, tactile_latents, cold_seed_frames=cold_seed_frames)
-        from n0_twam.preprocessing.kv_index import route_contact_index
-        pairs = obs['contact_pairs']
-        if set(pairs) != {'neoforce', 'response', 'visual_rows'}:
-            raise ValueError('contact_pairs requires neoforce, response and visual_rows')
-        if 'tactile_kv_index' in obs:
-            raise ValueError('contact_pairs conflicts with pre-aligned tactile_kv_index')
-        if tactile_latents is None or 'tactile_global_latent' not in tactile_latents:
-            raise ValueError('contact_pairs requires real tactile latents')
-        tactile = tactile_latents['tactile_global_latent']
-        pt, ph, pw = self.job_config.patch_size
-        cameras = tuple(self.job_config.obs_cam_keys)
-        if pt != 1 or tactile.ndim != 6 or video_latents.ndim != 5:
-            raise ValueError('contact_pairs requires dense RGB/tactile latents and temporal patch size 1')
-        _, sensors, _, frames, th, tw = tactile.shape
-        vf, vh, vw = video_latents.shape[2:]
-        cold_mixed_layout = (
-            cold_seed_frames > 0 and vf == frames + cold_seed_frames)
-        if ((frames != vf and not cold_mixed_layout)
-                or sensors != len(self.job_config.tactile_keys)
-                or vh % ph or vw % (pw * len(cameras)) or th % ph or tw % pw):
-            raise ValueError('contact_pairs video/tactile frame or patch layout mismatch')
-        h, w = vh // ph, vw // (pw * len(cameras))
-        count = sensors * frames * (th // ph) * (tw // pw)
-        features = torch.as_tensor(pairs['neoforce'], device=self.device)
-        if features.ndim != 2 or len(features) != count:
-            raise ValueError('contact_pairs must cover exactly the existing tactile token rows')
-        if cold_mixed_layout:
-            # The released dense path prepends the RGB/action seed, but not a
-            # tactile frame. Keep the existing latent/token/RoPE contract;
-            # do not invent a same-time RGB match for this shorter tactile tail.
-            # Real tactile descriptors remain available as unpaired metadata.
-            pairs = dict(pairs, visual_rows=torch.full_like(
-                torch.as_tensor(pairs['visual_rows'], device=self.device), -1))
-            logger.info('[cold-contact] RGB association deferred for mixed seed layout')
-        camera_ids = torch.arange(len(cameras), device=self.device).repeat_interleave(w).repeat(vf * h)
-        paired_keys = tuple(getattr(self.job_config, 'kv_contact_pair_camera_keys',
-                                   ('observation.images.top', 'observation.images.third_view')))
-        allowed = [i for i, key in enumerate(cameras) if key in paired_keys]
-        visual, tail, paired = route_contact_index(
-            dense_index, features, pairs['response'], pairs['visual_rows'], camera_ids, allowed)
-        rows = torch.as_tensor(pairs['visual_rows'], device=self.device)
-        contact_frames = torch.arange(frames, device=self.device).repeat_interleave(
-            (th // ph) * (tw // pw)).repeat(sensors)
-        if (rows[paired] // (h * w * len(cameras)) != contact_frames[paired]).any():
-            raise ValueError('contact_pairs cannot attach a contact to another observation time')
-        # All validation precedes changes to the local forward inputs.
-        input_dict['latent_res_lst']['kv_index'] = visual
-        input_dict['latent_res_lst']['tactile_kv_index'] = tail
-        input_dict['action_res_lst']['tactile_kv_index'] = tail
-        logger.info('[contact-index-prepare] sensors=%s frames=%s paired=%s tactile_rows=%s', sensors, frames, paired.sum().item(), count)
+        packet = build_online_contact_pairs(
+            obs, encoder=encoder, anchors=anchors, camera_keys=self.job_config.obs_cam_keys,
+            tactile_keys=self.job_config.tactile_keys,
+            visual_grid=(self.height // (16 * ph), self.width // (16 * pw)),
+            tactile_grid=(th // (16 * ph), tw // (16 * pw)),
+            paired_camera=self.job_config.obs_cam_keys[0], frame_level=True, device=self.device)
+        return dict(obs, contact_index=packet)
 
     def _attach_frame_contacts(self, obs, inputs, dense_index, video, tactile, *, cold_seed_frames=0):
         """Frame-level descriptors; no RGB/tactile patch correspondence."""
@@ -990,11 +936,6 @@ class TWAM_Server:
             if action_cond is not None:
                 input_dict['action_res_lst']['noisy_latents'][:, :, 0:1] = action_cond[:, :, 0:1]
                 input_dict['action_res_lst']['timesteps'][0:1] *= 0
-                if self._global_index_enabled() and dict(getattr(self.job_config, 'kv_retention', {})).get('version', 2) != 2:
-                    tokens_per_frame = int(action_model_input.shape[-2] * action_model_input.shape[-1])
-                    flags = torch.zeros(action_model_input.shape[2] * tokens_per_frame, dtype=torch.bool, device=self.device)
-                    flags[:tokens_per_frame] = True
-                    input_dict['action_res_lst']['kv_index'] = {'observation_flag': flags}
             input_dict['action_res_lst']['noisy_latents'][:, ~self.action_mask] *= 0
         if hasattr(self.job_config, 'tactile_keys') and (not self.job_config.tactile_keys):
             for branch in input_dict.values():
@@ -1054,6 +995,11 @@ class TWAM_Server:
             if not isinstance(task, str) or not task.strip():
                 raise ValueError('Qwen Sys2 requires the current episode task prompt')
             self.job_config.kv_retention = dict(self.job_config.kv_retention, sys2_task=task)
+            if self.job_config.kv_retention["score_backend"] == "parallel":
+                response = self._get_sys2_client().call("/reset", {})
+                expected = getattr(self, "_expected_scorer_sha256", None)
+                if expected and response.get("scorer_sha256") != expected:
+                    raise ValueError("Online scorer differs from the frozen Stage 3 scorer")
         cache_policy = getattr(self.job_config, 'kv_cache_policy', 'fifo')
         if cache_policy not in ('fifo', 'global'):
             raise ValueError("kv_cache_policy must be 'fifo' or 'global'")
@@ -1120,7 +1066,7 @@ class TWAM_Server:
             self.prompt_embeds = self.negative_prompt_embeds = None
         else:
             self.prompt_embeds, self.negative_prompt_embeds = self.encode_prompt(prompt=prompt, negative_prompt=None, do_classifier_free_guidance=self.use_cfg, num_videos_per_prompt=1, prompt_embeds=None, negative_prompt_embeds=None, max_sequence_length=512, device=self.device, dtype=self.dtype)
-        self.exp_name = f'{prompt}_{time.strftime('%Y%m%d_%H%M%S')}' if prompt else 'default'
+        self.exp_name = f"""{prompt}_{time.strftime('%Y%m%d_%H%M%S')}' if prompt else 'default"""
         self.exp_save_root = os.path.join(self.save_root, 'real', self.exp_name)
         os.makedirs(self.exp_save_root, exist_ok=True)
         torch.cuda.empty_cache()
@@ -1185,7 +1131,7 @@ class TWAM_Server:
                 self._init_kv_index = self._current_observed_kv_index
                 if 'contact_pairs' in obs or 'contact_index' in obs:
                     seed_inputs = {'latent_res_lst': {}, 'action_res_lst': {}}
-                    self._attach_observed_contact_pairs(obs, seed_inputs, self._init_kv_index, init_latent, tactile_latents)
+                    self._attach_frame_contacts(obs, seed_inputs, self._init_kv_index, init_latent, tactile_latents)
                     self._init_kv_index = seed_inputs['latent_res_lst']['kv_index']
             self._last_observed_video_latent = init_latent[:, :, -1:].detach().clone()
         else:
@@ -1289,29 +1235,25 @@ class TWAM_Server:
         torch.cuda.empty_cache()
         return (actions, latents)
 
-    def _execute_grounding_transaction(self, obs, *, initial_latent, request_frame_st_id, grounding_frame_start, seed_is_already_cached):
+    def _execute_grounding_transaction(self, obs, *, frame_start):
         """Advance encoders and write both grounding experts inside one transaction."""
         obs = self._prepare_online_contacts(obs)
-        if request_frame_st_id == 0 and self._global_index_enabled():
+        if frame_start == 0 and self._global_index_enabled():
             logger.info('[cold-seed-rebuild] invalidate imagination-time KV0 and rebuild from observations')
             self.transformer.clear_pred_cache(self.cache_name, include_observed=True)
         else:
             self.transformer.clear_pred_cache(self.cache_name)
-        save_async(obs['obs'], os.path.join(self.exp_save_root, f'obs_data_{request_frame_st_id}.pt'))
+        save_async(obs['obs'], os.path.join(self.exp_save_root, f'obs_data_{frame_start}.pt'))
         latent_model_input = self._encode_obs(obs)
         dense_index = getattr(self, '_current_observed_kv_index', None)
-        if request_frame_st_id == 0 and (not seed_is_already_cached):
+        if frame_start == 0:
             latent_model_input = torch.cat([self.init_latent, latent_model_input], dim=2) if latent_model_input is not None else self.init_latent
             if self._global_index_enabled():
                 from n0_twam.preprocessing.kv_index import concat_indices
                 dense_index = concat_indices(self._init_kv_index, dense_index)
         action_anchor_state = obs.get('action_anchor_state', obs.get('current_state'))
         action_format = obs.get('state_action_format', obs.get('action_format'))
-        action_model_input = self.preprocess_action(obs['state'], action_anchor_state=action_anchor_state, action_format=action_format, cold_first_frame=request_frame_st_id == 0)
-        if seed_is_already_cached:
-            if action_model_input.shape[2] <= 1:
-                raise ValueError('cold RGB-motion grounding needs at least one executed action frame after the seed')
-            action_model_input = action_model_input[:, :, 1:]
+        action_model_input = self.preprocess_action(obs['state'], action_anchor_state=action_anchor_state, action_format=action_format, cold_first_frame=frame_start == 0)
         if 'contact_index' in obs and action_model_input.shape[2] != latent_model_input.shape[2]:
             raise ValueError(f'Grounding temporal mismatch: video latents={latent_model_input.shape[2]}, action frames={action_model_input.shape[2]}; refusing misaligned KV history')
         action_model_input = action_model_input.to(latent_model_input)
@@ -1326,7 +1268,7 @@ class TWAM_Server:
             else:
                 logger.info('[tactile-pred-eval] shape mismatch pred=%s real=%s (skip)', tuple(_gen.shape), tuple(_real.shape))
         logger.info(f'get KV cache obs: {latent_model_input.shape} {action_model_input.shape}')
-        input_dict = self._prepare_latent_input(latent_model_input, action_model_input, frame_st_id=grounding_frame_start, tactile_latents=tactile_latents)
+        input_dict = self._prepare_latent_input(latent_model_input, action_model_input, frame_st_id=frame_start, tactile_latents=tactile_latents)
         if self._global_index_enabled():
             input_dict['latent_res_lst']['kv_index'] = dense_index
             if self._sys2_enabled() and tactile_latents is not None:
@@ -1337,7 +1279,7 @@ class TWAM_Server:
                 input_dict['latent_res_lst']['tactile_kv_index'] = obs['tactile_kv_index']
                 input_dict['action_res_lst']['tactile_kv_index'] = obs['tactile_kv_index']
             if 'contact_pairs' in obs or 'contact_index' in obs:
-                self._attach_observed_contact_pairs(obs, input_dict, dense_index, latent_model_input, tactile_latents, cold_seed_frames=self.init_latent.shape[2] if request_frame_st_id == 0 and (not seed_is_already_cached) else 0)
+                self._attach_frame_contacts(obs, input_dict, dense_index, latent_model_input, tactile_latents, cold_seed_frames=self.init_latent.shape[2] if frame_start == 0 else 0)
         last_observed_video_latent = latent_model_input[:, :, -1:].detach().clone()
         with torch.no_grad():
             self.transformer(self._repeat_input_for_cfg(input_dict['latent_res_lst']), update_cache=2, cache_name=self.cache_name, action_mode=False)
@@ -1347,31 +1289,22 @@ class TWAM_Server:
     def _compute_kv_cache(self, obs):
         from n0_twam.input_contract import validate_dense_rgb_payload
         validate_dense_rgb_payload(obs)
-        initial_latent = None
-        request_frame_st_id = int(getattr(self, 'frame_st_id', 0))
-        grounding_frame_start = request_frame_st_id
-        seed_is_already_cached = False
-        if request_frame_st_id == 0:
-            initial_latent = getattr(self, 'init_latent', None)
-            seed_is_already_cached = False
-            if seed_is_already_cached:
-                grounding_frame_start = self.init_latent.shape[2] // self.job_config.patch_size[0]
-                initial_latent = None
+        frame_start = int(getattr(self, 'frame_st_id', 0))
         grounding_snapshot = self._snapshot_grounding_state()
         transaction_factory = getattr(self.transformer, 'cache_transaction', None)
         cache_transaction = transaction_factory(self.cache_name) if callable(transaction_factory) else nullcontext()
         try:
             with cache_transaction:
-                latent_model_input, tactile_latents, last_observed_video_latent = self._execute_grounding_transaction(obs, initial_latent=initial_latent, request_frame_st_id=request_frame_st_id, grounding_frame_start=grounding_frame_start, seed_is_already_cached=seed_is_already_cached)
+                latent_model_input, tactile_latents, last_observed_video_latent = self._execute_grounding_transaction(obs, frame_start=frame_start)
         except BaseException:
             self._restore_grounding_state(grounding_snapshot)
             raise
         self.last_tactile_latents = tactile_latents
         self._last_observed_video_latent = last_observed_video_latent
         torch.cuda.empty_cache()
-        self.frame_st_id = grounding_frame_start + latent_model_input.shape[2]
+        self.frame_st_id = frame_start + latent_model_input.shape[2]
         if self._global_index_enabled() and bool(getattr(self.job_config, 'kv_neoforce_online', False)):
-            logger.info('[contact-index-write] committed=True observed=True frame_start=%s frames=%s sensors=%s', grounding_frame_start, latent_model_input.shape[2], len(self.job_config.tactile_keys))
+            logger.info('[contact-index-write] committed=True observed=True frame_start=%s frames=%s sensors=%s', frame_start, latent_model_input.shape[2], len(self.job_config.tactile_keys))
 
     @torch.no_grad()
     def infer(self, obs):

@@ -65,6 +65,9 @@ class QwenEncoders(nn.Module):
         return torch.cat(outputs)
 
     def record(self,r):
+        if "shard" in r:
+            from .annotations import packet
+            return packet(self, r)
         # Official existing teacher data: three RGB cameras, full prefix.
         array=np.load(r["rgb_npy"],mmap_mode="r");n=int(r["query_frame"])+1
         if array.ndim!=5 or array.shape[1:]!=(3,256,256,3) or len(array)<n:

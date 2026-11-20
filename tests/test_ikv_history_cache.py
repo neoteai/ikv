@@ -7,7 +7,7 @@ from n0_twam.models.multimodal_kv_retention import ContentHistory
 def test_cached_content_decisions_preserve_greedy_state():
     config = RetentionConfig(version=2, video_capacity=1, action_capacity=1,
                              tactile_capacity=1, content_capacity=2,
-                             content_threshold=0.9)
+                             content_threshold=0.75)
     reference = ContentHistory(config, "cpu")
     recording = ContentHistory(config, "cpu")
     replay = ContentHistory(config, "cpu")

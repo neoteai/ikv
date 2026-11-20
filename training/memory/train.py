@@ -51,7 +51,7 @@ def configure_memory(cfg, spec):
     cfg.task_mode = spec['mode']
     cfg.memory_experiment = copy.deepcopy(spec)
     selections = {str(p): sha256(p) for p in sorted(Path(cfg.dataset_path).glob('*/episode_selection.json'))}
-    from .selection import VERSION
+    from .selection import ARCHIVE_VERSION as VERSION
     identity = dict(protocol=VERSION, chunk_size=cfg.memory_chunk_size, action_seed='measured-observation-v1', spec=spec, normalization=cfg.norm_stat, cameras=list(cfg.obs_cam_keys), action_channels=list(cfg.used_action_channel_ids), episode_selections=selections, binding_sha256=getattr(cfg, 'memory_binding_sha256', None))
     cfg.task_fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     cfg.enable_wandb = False
@@ -148,7 +148,7 @@ def make_lingbot(spec, rank, local_rank, world):
     cfg.kv_retention = {}
     if spec.get("resume"):
         cfg.resume_from = str(Path(spec["resume"]).parent)
-    from .lingbot import trainer_class
+    from other_models_ikv.lingbot_va.train import trainer_class
     return trainer_class(upstream)(cfg)
 
 def main():

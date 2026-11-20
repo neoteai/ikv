@@ -5,6 +5,25 @@ route. It does not modify Qwen's causal or recurrent language layers to score
 history. Qwen language processing is used only for the task description. There
 is no generated JSON or autoregressive score decoding.
 
+## Train with the released annotations
+
+Place the annotation release under `$DATASET` and the corresponding source videos
+under `$MEDIA_ROOT`, using the relative paths in the Parquet `views` column.
+For original MP4 files with different names, add `--match-media` to search
+under `$MEDIA_ROOT` by size and SHA-256. For an existing mapping, provide `--media-map` with a JSON object mapping
+each release video path to its local file. The loader requires PyArrow and PyAV.
+It decodes the annotated source frame IDs in view order, including the tactile
+streams. The split uses trajectory IDs and defaults to 10% validation.
+
+```bash
+python -m training.parallel_scorer.annotations \
+  --dataset "$DATASET" --media-root "$MEDIA_ROOT" --output manifests
+
+python -m training.parallel_scorer.train \
+  --manifest manifests/train.jsonl --validation manifests/validation.jsonl \
+  --raw-model "$QWEN_MODEL" --revision "$QWEN_REVISION" --output runs/scorer
+```
+
 ## Architecture and exact acceleration
 
 1. Encode each newly observed RGB or RGB visuotactile image independently with

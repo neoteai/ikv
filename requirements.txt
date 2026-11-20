@@ -28,7 +28,7 @@ typing_extensions
 # The runtime deps it actually needs are provided below (validated combination).
 wandb
 pandas
-pyarrow
+pyarrow>=20,<22
 datasets
 av
 jsonlines

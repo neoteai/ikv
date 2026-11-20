@@ -3,7 +3,6 @@ import argparse
 import os
 import sys
 from pathlib import Path
-import wandb
 import torch
 import torch.distributed as dist
 import torch.nn.functional as F
@@ -19,14 +18,13 @@ from distributed.util import _configure_model, init_distributed, dist_mean, dist
 from einops import rearrange
 from models.utils import load_transformer, load_mot_transformer, load_mot_checkpoint
 from utils import init_logger, logger, get_mesh_id, sample_timestep_id, data_seq_to_patch, warmup_constant_lambda, FlowMatchScheduler
-from dataset import MultiLatentLeRobotDataset, BucketedDistributedBatchSampler
 import gc
 
-from dataset.bucket_sampler import WithinUpdateDistributedSampler
 
 def _make_train_sampler(dataset, config, grouped, accumulation_steps):
     if config.world_size == 1 and not getattr(config, "save_training_state", False):
         return None
+    from dataset.bucket_sampler import WithinUpdateDistributedSampler
     cls = WithinUpdateDistributedSampler if grouped else DistributedSampler
     options = {"accumulation_steps": accumulation_steps} if grouped else {}
     return cls(dataset, num_replicas=config.world_size, rank=config.rank,
@@ -56,9 +54,10 @@ class Trainer:
             if retention.version == 2 and capacity != retention.video_capacity + retention.action_capacity + retention.tactile_capacity:
                 raise ValueError('ikv_train_capacity must equal the three v2 modality capacities')
 
-    def __init__(self, config, inference_only=False):
+    def __init__(self, config, inference_only=False, *, build_loaders=True):
         self._validate_training_config(config)
         if config.enable_wandb and config.rank == 0 and (not inference_only):
+            import wandb
             if os.getenv('WANDB_BASE_URL') and os.getenv('WANDB_API_KEY'):
                 wandb.login(host=os.environ['WANDB_BASE_URL'], key=os.environ['WANDB_API_KEY'])
             self.wandb = wandb
@@ -82,7 +81,7 @@ class Trainer:
         _q01 = [float(v) for v in _ns.get('q01', [])]
         _q99 = [float(v) for v in _ns.get('q99', [])]
         if _q01 and _q01 == [-1.0] * len(_q01) and (_q99 == [1.0] * len(_q99)):
-            raise RuntimeError(f'norm_stat is the [-1, 1] placeholder — the stats file was missing when the config was imported (norm_stat_path={getattr(config, 'norm_stat_path', None)!r}). Compute the norm stats (script/build_task_pool.py) before training.')
+            raise RuntimeError(f"norm_stat is the [-1, 1] placeholder — the stats file was missing when the config was imported (norm_stat_path={getattr(config, 'norm_stat_path', None)!r}). Compute the norm stats (script/build_task_pool.py) before training.")
         logger.info('Loading models...')
         logger.info('Loading transformer...')
         if hasattr(config, 'resume_from') and config.resume_from:
@@ -119,7 +118,18 @@ class Trainer:
             self.lr_scheduler = torch.optim.lr_scheduler.LambdaLR(self.optimizer, lr_lambda=lambda step: warmup_cosine_lambda(step, warmup_steps=config.warmup_steps, total_steps=config.num_steps, min_ratio=float(getattr(config, 'lr_min_ratio', 0.1))))
         else:
             self.lr_scheduler = torch.optim.lr_scheduler.LambdaLR(self.optimizer, lr_lambda=lambda step: warmup_constant_lambda(step, warmup_steps=config.warmup_steps))
+        self.save_dir = Path(config.save_root) / 'checkpoints'
+        self.save_dir.mkdir(parents=True, exist_ok=True)
+        self.train_loader_iter = None
+        self.data_epoch = 0
+        self.data_offset = 0
+
+        if build_loaders:
+            self._build_loaders(config)
+
+    def _build_loaders(self, config):
         logger.info('Setting up datasets...')
+        from dataset import MultiLatentLeRobotDataset, BucketedDistributedBatchSampler
         train_dataset = MultiLatentLeRobotDataset(config=config)
         _bs = int(getattr(config, 'batch_size', 1))
         grouped = os.environ.get("IKV_GROUP_WITHIN_UPDATE") == "1"
@@ -150,11 +160,6 @@ class Trainer:
             self.val_interval = int(getattr(config, 'val_interval', 100))
             if config.rank == 0:
                 logger.info(f'Validation set: {len(val_dataset)} segments, every {self.val_interval} steps')
-        self.save_dir = Path(config.save_root) / 'checkpoints'
-        self.save_dir.mkdir(parents=True, exist_ok=True)
-        self.train_loader_iter = None
-        self.data_epoch = 0
-        self.data_offset = 0
 
     def _get_next_batch(self):
         """Get next batch from iterator, reset if epoch is finished."""
@@ -273,6 +278,11 @@ class Trainer:
             input_dict['chunk_size'] = int(shared_chunk.item())
         if bool(getattr(self.config, 'use_ikv_training', False)):
             retention = dict(getattr(self.config, 'kv_retention', {}))
+            if 'task_reference_dino' in batch_dict:
+                reference = batch_dict['task_reference_dino']
+                if reference.ndim != 2 or reference.shape[0] != 1:
+                    raise ValueError("Stage 1 requires one task reference per rank")
+                retention['task_reference_dino'] = tuple(reference[0].detach().cpu().tolist())
             execution = getattr(self.config, 'ikv_train_execution', 'recurrent')
             input_dict['ikv_training'] = dict(capacity=self.config.ikv_train_capacity, retention=retention, execution=execution, sample_heuristic_weights=True, block_size=int(getattr(self.config, 'ikv_train_block_size', 128)), compact_attention=bool(getattr(self.config, 'ikv_train_compact_attention', False)), compact_max_packed_keys=int(getattr(self.config, 'ikv_train_compact_max_packed_keys', 65536)), sample_capacity=bool(getattr(self.config, 'ikv_train_sample_capacity', False)), min_capacity=int(getattr(self.config, 'ikv_train_min_capacity', (self.config.ikv_train_capacity + 1) // 2)))
             if os.getenv('IKV_HISTORY_PLAN_CACHE', '0') == '1':
@@ -514,6 +524,8 @@ class Trainer:
                     json.dump(config_dict, f, indent=2)
                 _c = self.config
                 meta = {'step': self.step, 'norm_stat': {k: list(v) for k, v in dict(_c.norm_stat).items() if isinstance(v, (list, tuple))}, 'norm_stat_path': getattr(_c, 'norm_stat_path', None), 'action_norm_method': getattr(_c, 'action_norm_method', None), 'action_delta_mode': getattr(_c, 'action_delta_mode', None), 'action_dim': int(getattr(_c, 'action_dim', 0)), 'pi05_action_horizon': int(getattr(_c, 'pi05_action_horizon', 0)), 'action_per_frame': int(getattr(_c, 'action_per_frame', 0)), 'used_action_channel_ids': [int(v) for v in getattr(_c, 'used_action_channel_ids', [])], 'use_local_tactile': bool(getattr(_c, 'use_local_tactile', False)), 'local_tactile_mode': getattr(_c, 'local_tactile_mode', None), 'tactile_global_zero': bool(getattr(_c, 'tactile_global_zero', False)), 'kv_cache_policy': getattr(_c, 'kv_cache_policy', 'fifo'), 'use_ikv_training': bool(getattr(_c, 'use_ikv_training', False)), 'ikv_train_capacity': int(getattr(_c, 'ikv_train_capacity', 0)), 'ikv_train_execution': getattr(_c, 'ikv_train_execution', 'recurrent'), 'ikv_train_block_size': int(getattr(_c, 'ikv_train_block_size', 128)), 'ikv_train_compact_attention': bool(getattr(_c, 'ikv_train_compact_attention', False)), 'ikv_train_compact_max_packed_keys': int(getattr(_c, 'ikv_train_compact_max_packed_keys', 65536)), 'ikv_train_sample_capacity': bool(getattr(_c, 'ikv_train_sample_capacity', False)), 'ikv_train_min_capacity': int(getattr(_c, 'ikv_train_min_capacity', 0)), 'kv_retention': dict(getattr(_c, 'kv_retention', {})), 'kv_semantic_encoder': dict(getattr(_c, 'kv_semantic_encoder', {}) or {}), 'kv_semantic_provenance': getattr(_c, 'kv_semantic_provenance', None), 'patch_size': [int(v) for v in getattr(_c, 'patch_size', (1, 2, 2))], 'obs_cam_keys': list(getattr(_c, 'obs_cam_keys', [])), 'tactile_keys': list(getattr(_c, 'tactile_keys', [])), 'eval_prompt': getattr(_c, 'eval_prompt', None)}
+                if getattr(_c, "parallel_scorer_sha256", None):
+                    meta["parallel_scorer_sha256"] = _c.parallel_scorer_sha256
                 with open(checkpoint_dir / 'train_meta.json', 'w') as f:
                     json.dump(meta, f, indent=2)
                 logger.info(f'Checkpoint saved successfully at step {self.step}')

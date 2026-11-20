@@ -40,6 +40,36 @@ def final_frame_loss_inputs(data, predictions, patch_size):
     return result, tuple(outputs)
 
 
+def executor_query_loss(trainer, model, prepared, video_scores, budgets, tactile_scores=None):
+    """Compute differentiable native FM losses on the scorer-selected expert target."""
+    case = deepcopy(prepared)
+    frames = case["latent_dict"]["targets"].shape[2]
+    config = case["ikv_training"]
+    config["capacity"] = sum(budgets)
+    if config.get("retention", {}).get("version", 1) == 2:
+        config["retention"].update(zip(
+            ("video_capacity","action_capacity","tactile_capacity"), budgets))
+    config["scorer_query"] = dict(target_phase=2*(frames-1),
+                                 video_scores=video_scores, budgets=list(budgets))
+    if getattr(model, "use_local_tactile", False):
+        config["scorer_query"]["local_tactile_observed_frame"] = frames - 2
+        # Defense in depth: no target local tactile reaches the encoder.
+        case["action_dict"]["tactile_local_latent"][:, :, :, -1:] = 0
+    if tactile_scores is not None:
+        config["scorer_query"]["tactile_scores"] = tactile_scores
+    # Capacity belongs to the historical pool; simultaneous noisy tokens are
+    # required inputs and are not counted as historical retained slots.
+    with torch.autocast(device_type=trainer.device.type,
+                        dtype=torch.bfloat16, enabled=trainer.device.type == "cuda"):
+        outputs = model(case, train_mode=True)
+    sliced, predictions = final_frame_loss_inputs(case, outputs, trainer.patch_size)
+    losses = trainer.compute_loss(sliced, predictions)
+    selected = config.get("scorer_selected_indices")
+    if selected is None:
+        raise RuntimeError("Scorer mask hook did not execute")
+    return losses, selected
+
+
 class FMReward:
     def __init__(self, trainer, model, weights=(1.,1.,1.), scales=(1.,1.,1.)):
         self.trainer, self.model = trainer, model.eval().requires_grad_(False)
@@ -86,35 +116,12 @@ class FMReward:
 
     @torch.no_grad()
     def evaluate(self, prepared, video_scores, budgets, tactile_scores=None):
-        case = deepcopy(prepared)
-        frames = case["latent_dict"]["targets"].shape[2]
-        config = case["ikv_training"]
-        config["capacity"] = sum(budgets)
-        if config.get("retention", {}).get("version", 1) == 2:
-            config["retention"].update(zip(
-                ("video_capacity","action_capacity","tactile_capacity"), budgets))
-        config["scorer_query"] = dict(target_phase=2*(frames-1),
-                                     video_scores=video_scores, budgets=list(budgets))
-        if getattr(self.model, "use_local_tactile", False):
-            config["scorer_query"]["local_tactile_observed_frame"] = frames - 2
-            # Defense in depth: no target local tactile reaches the encoder.
-            case["action_dict"]["tactile_local_latent"][:, :, :, -1:] = 0
-        if tactile_scores is not None:
-            config["scorer_query"]["tactile_scores"] = tactile_scores
-        # Capacity belongs to the historical pool; simultaneous noisy tokens are
-        # required inputs and are not counted as historical retained slots.
-        with torch.autocast(device_type=self.trainer.device.type,
-                            dtype=torch.bfloat16, enabled=self.trainer.device.type == "cuda"):
-            outputs = self.model(case, train_mode=True)
-        sliced, predictions = final_frame_loss_inputs(case, outputs, self.trainer.patch_size)
-        losses = self.trainer.compute_loss(sliced, predictions)
+        losses, selected = executor_query_loss(self.trainer, self.model, prepared, video_scores,
+                                               budgets, tactile_scores)
         values = [float(losses[k]) for k in ("latent_loss","action_loss","tactile_loss")]
         if not torch.isfinite(torch.tensor(values)).all():
             raise FloatingPointError("Nonfinite frozen FM reward")
         reward = -sum(w*v/s for w,v,s in zip(self.weights,values,self.scales))
-        selected = config.get("scorer_selected_indices")
-        if selected is None:
-            raise RuntimeError("Scorer mask hook did not execute")
         return reward, dict(zip(("video","action","tactile"),values)), selected
 
 

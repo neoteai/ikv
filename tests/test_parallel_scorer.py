@@ -59,10 +59,13 @@ def test_protected_budget_and_mapping(tmp_path):
     packet={**a,"ids":["a","b","c","d"],"encoder_revision":"rev"}
     save_scorer(m,tmp_path/"m.pt",encoder_revision="rev")
     runtime=RuntimeScorer(tmp_path/"m.pt","cpu")
-    out=runtime.score(packet,[2,1],kv_candidate_ids=["a","a","b","c","d"],
+    out=runtime.score(packet,[2,2],kv_candidate_ids=["a","a","b","c","d"],
                       protected=[1,0,1,0,0])
-    assert len(out["scores"])==5 and len(out["selected_indices"])==3
-    assert {0,2}.issubset(set(out["selected_indices"].tolist()))
+    assert len(out["scores"])==5 and len(out["selected_indices"])==4
+    assert {0,2,4}.issubset(set(out["selected_indices"].tolist()))
+    mapped=runtime.score(packet,[0,2],kv_candidate_ids=["b","d","d"])
+    assert mapped["selected_indices"].tolist()==[1,2]
+    with pytest.raises(ValueError):runtime.score(packet,[0,1],kv_candidate_ids=["d","d"])
     with pytest.raises(ValueError):runtime.score(packet,[0,0],protected=[1,0,0,0])
     packet["encoder_revision"]="other"
     with pytest.raises(ValueError,match="mismatch"):runtime.score(packet,[1,1])

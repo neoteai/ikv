@@ -1,0 +1,83 @@
+"""Native self-attention cache for the LingBot-VA inference server."""
+from contextlib import contextmanager, nullcontext
+import os
+
+import torch
+
+from training.memory.scorer_client import ScorerClient
+from .geometry import VideoLayout
+from .runtime import ObservedVideoCache
+
+
+class PolicyMemory:
+    def __init__(self, server, prompt):
+        config = server.job_config
+        self.cameras = tuple(config.obs_cam_keys)
+        if len(self.cameras) != 3 or config.patch_size[0] != 1:
+            raise ValueError("Expected three RGB streams and one-frame temporal patches")
+        self.client = ScorerClient(os.environ["IKV_SCORER_ENDPOINT"], os.environ["IKV_SCORER_SHA256"])
+        self.client.reset(prompt)
+        self.layout = VideoLayout(server.height//(16*config.patch_size[1]),
+                                  server.width//(16*config.patch_size[2]),
+                                  server.env_type == "robotwin_tshape")
+        patches = len(self.layout.cells)
+        window = (config.attn_window//2)*config.frame_chunk_size
+        self.video = ObservedVideoCache(len(server.transformer.blocks), patches, patches*window,
+                                      lambda n: self.layout.project(self.client.score(n)))
+        self.action_budget = window*server.action_per_frame
+        self.actions = {}
+        self.predictions = {}
+        for index, block in enumerate(server.transformer.blocks):
+            block.attn1.ikv_layer = index
+            block.attn1.ikv_memory = self
+
+    def observe(self, images, frames):
+        # The streaming Wan VAE anchors each latent at the last observed RGB
+        # in its causal group (stride four, with a singleton cold frame).
+        anchors = [len(images)-1-4*i for i in reversed(range(frames))]
+        if not anchors or anchors[0] < 0:
+            raise ValueError("Observation stream does not cover the latent anchors")
+        for start in range(0, len(anchors), 2):
+            self.client.append(images, self.cameras, anchors[start:start+2])
+
+    @contextmanager
+    def forward(self, action, update, frames):
+        grounding = update == 2 and not action
+        if grounding and self.client.next_frame != self.video.frames + frames:
+            raise ValueError("Scorer and executor observation clocks differ")
+        context = self.video.ground(self.layout.regions(self.video.frames, frames)) if grounding else nullcontext()
+        pending = {}
+        with context as stage:
+            self._call = (action, update, stage, pending)
+            try:
+                yield
+            finally:
+                self._call = None
+        if grounding:
+            self.predictions.clear()
+        elif update == 2:
+            self.actions.update(pending)
+        elif update == 1:
+            self.predictions.update(pending)
+
+    def layer(self, index, key, value):
+        action, update, stage, pending = self._call
+        pair = (key, value)
+        if stage is not None:
+            visual = stage(index, key, value)
+            parts = [visual, self.actions.get(index)]
+        else:
+            prior_action = self.actions.get(index)
+            if action and update == 2:
+                joined = pair if prior_action is None else tuple(
+                    torch.cat(v, dim=1) for v in zip(prior_action, pair))
+                pending[index] = tuple(v[:, -self.action_budget:] for v in joined)
+                parts = [self.video.active.get(index), pending[index]]
+            else:
+                parts = [self.video.active.get(index), prior_action]
+                if action:
+                    parts.append(self.predictions.get((False, index)))
+                parts.append(pair)
+                if update == 1:
+                    pending[action, index] = pair
+        return tuple(torch.cat(v, dim=1) for v in zip(*(part for part in parts if part is not None)))

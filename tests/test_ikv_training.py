@@ -3,7 +3,7 @@ from copy import deepcopy
 import pytest
 import torch
 from n0_twam.models.ikv_training import run_ikv_training
-from n0_twam.models.global_kv_retention import GlobalKVRetention
+from n0_twam.models.multimodal_kv_retention import MultimodalKVRetention
 from n0_twam.models.model import FlexAttnFunc
 from test_global_kv_retention import tiny_model
 
@@ -29,7 +29,7 @@ def case(batch=1):
               grid_position=torch.zeros(n,3),kind=layout["kind"],
               observation_flag=torch.ones(n,dtype=torch.bool),duration=torch.ones(n),
               dino=torch.zeros(n,0),neoforce=torch.zeros(n,0),action=torch.zeros(n,3))
-    return h,text,ts,temb,rope,dict(config=dict(capacity=32,retention=dict(top_k=3,seed=5)),layout=layout,rows=rows)
+    return h,text,ts,temb,rope,dict(config=dict(capacity=32,retention=dict(top_k=3,seed=5,video_capacity=16,action_capacity=8,tactile_capacity=8,task_reference_dino=(1.,0.,0.))),layout=layout,rows=rows,dense_dino_features=torch.randn(batch,2,2,3))
 
 def dense_mask(layout,window=100):
     s,f,c=layout["seq"],layout["phase"],layout["clean"]
@@ -66,14 +66,15 @@ def test_no_eviction_matches_original_outputs_and_gradients(batch,checkpoint):
 def test_future_truth_cannot_change_past_output_or_retention(monkeypatch):
     model=tiny_model(False).mot
     args=case();h,text,ts,temb,rope,mem=args
+    mem["config"]["retention"].update(video_capacity=2,action_capacity=1,tactile_capacity=1)
     mem["config"]["capacity"]=4
     plans=[]
-    original=GlobalKVRetention.plan
+    original=MultimodalKVRetention.plan
     def record(self,mask,count,rows):
         result=original(self,mask,count,rows)
         plans.append(tuple(x.clone() for x in result))
         return result
-    monkeypatch.setattr(GlobalKVRetention,"plan",record)
+    monkeypatch.setattr(MultimodalKVRetention,"plan",record)
     first=run_ikv_training(model,*args)
     initial=plans[:];plans.clear()
     h2=h.detach().clone()
@@ -92,7 +93,8 @@ def test_long_history_gradient_survives_and_capacity_is_enforced():
     # Last noisy action can backprop through old clean video.
     out[:,9].square().sum().backward()
     assert h.grad[:,4:6].abs().sum()>0
-    mem["config"]["capacity"]=1
+    mem["config"]["retention"].update(video_capacity=1, action_capacity=1, tactile_capacity=1)
+    mem["config"]["capacity"]=3
     with pytest.raises(ValueError,match="exceeds"):
         run_ikv_training(model,h,text,ts,temb,rope,mem)
 
@@ -100,10 +102,10 @@ def test_query_usage_is_all_layer_and_policy_is_reset_per_sample(monkeypatch):
     model=tiny_model(False).mot
     args=case()
     counts=[]
-    original=GlobalKVRetention.add_usage
+    original=MultimodalKVRetention.add_usage
     def record(self,measurements):
         counts.append(len(measurements));return original(self,measurements)
-    monkeypatch.setattr(GlobalKVRetention,"add_usage",record)
+    monkeypatch.setattr(MultimodalKVRetention,"add_usage",record)
     a=run_ikv_training(model,*args)
     b=run_ikv_training(model,*args)
     torch.testing.assert_close(a,b)
@@ -127,6 +129,7 @@ def test_sparse_noisy_and_clean_validity_are_independent():
 def test_same_phase_clean_features_do_not_select_noisy_history():
     model=tiny_model(False).mot
     h,text,ts,temb,rope,mem=case()
+    mem["config"]["retention"].update(video_capacity=2,action_capacity=1,tactile_capacity=1)
     mem["config"]["capacity"]=4
     # Video phase 2 has different incoming semantic information in two examples.
     mem["rows"]["dino"]=torch.randn(len(mem["layout"]["seq"]),3)

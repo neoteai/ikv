@@ -1,0 +1,7 @@
+{
+  "neosim_mem_arx5_multi_cup_handover": "Lift each cup to compare its weight. Remember the heaviest cup, then hand it from arm A to arm B and place it on the plate.",
+  "neosim_mem_hidden_usb_slot": "Remember which USB slot is highlighted. After the highlight disappears and the waiting period ends, insert the USB into that same slot.",
+  "neosim_mem_ordered_gears": "Remember the order in which the gears are highlighted. After the delay, place the gears onto the holder in that same order.",
+  "neosim_mem_symbol_to_slot": "Remember the symbol-to-slot bindings shown during the cue. After the delay, insert the USB into the slot corresponding to the query symbol.",
+  "neosim_mem_tactile_chip_selection": "Probe the three chips by touch, remember their relative stiffness, and after the delay select and lift the softest chip."
+}

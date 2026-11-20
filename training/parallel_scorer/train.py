@@ -12,21 +12,25 @@ def atomic_save(obj,path):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--manifest",required=True);p.add_argument("--validation",required=True)
-    p.add_argument("--output",required=True);p.add_argument("--preset",choices=["p067m","p26m","p59m","p1m","p5m","p8m","p13m","small","medium"],default="small")
-    p.add_argument("--device",default="cuda:0");p.add_argument("--epochs",type=int,default=3)
+    p.add_argument("--output",required=True);p.add_argument("--preset",choices=["p067m","p26m","p59m","p1m","p5m","p8m","p10m","p13m","small","medium"],default="p10m")
+    p.add_argument("--device",default="cuda:0");p.add_argument("--epochs",type=int)
     p.add_argument("--lr",type=float,default=1e-4);p.add_argument("--encoder-lr",type=float,default=5e-6)
     p.add_argument("--accumulate",type=int,default=4);p.add_argument("--seed",type=int,default=42)
     p.add_argument("--raw-model");p.add_argument("--revision",required=True)
     p.add_argument("--train-vision",action="store_true");p.add_argument("--train-text",action="store_true")
-    p.add_argument("--query-chunk",type=int,default=65536)
+    p.add_argument("--query-chunk",type=int,default=1024)
     p.add_argument("--checkpoint-steps",type=int,default=50);p.add_argument("--resume",action="store_true")
-    p.add_argument("--max-updates",type=int);p.add_argument("--cpu-threads",type=int,default=8)
+    p.add_argument("--max-updates",type=int,default=16000);p.add_argument("--cpu-threads",type=int,default=8)
     a=p.parse_args()
-    if min(a.accumulate,a.checkpoint_steps,a.epochs,a.cpu_threads)<1:raise ValueError("Invalid positive setting")
+    if min(a.accumulate,a.checkpoint_steps,a.max_updates,a.cpu_threads)<1:raise ValueError("Invalid positive setting")
     if (a.train_vision or a.train_text) and not a.raw_model:
         raise ValueError("Trainable encoders require raw RGB, not cached features")
     torch.set_num_threads(a.cpu_threads)
     train=records(a.manifest);val=records(a.validation);check_disjoint(train,val)
+    if not train or not val:raise ValueError("Nonempty training and validation splits required")
+    updates_per_epoch=(len(train)+a.accumulate-1)//a.accumulate
+    epochs=a.epochs if a.epochs is not None else (a.max_updates+updates_per_epoch-1)//updates_per_epoch
+    if epochs<1:raise ValueError("epochs must be positive")
     out=Path(a.output)
     config=vars(a).copy()
     config["manifest_sha256"]=hashlib.sha256(Path(a.manifest).read_bytes()).hexdigest()
@@ -91,11 +95,14 @@ def main():
             training_gpu_hours=training_seconds/3600 if a.device.startswith("cuda") else 0.),indent=2))
     log(dict(event="start",counts=model.counts(),train_queries=len(train),
         validation_queries=len(val),resume=a.resume,update=updates))
-    for epoch in range(first_epoch,a.epochs):
+    if updates>=a.max_updates:return
+    (out / "COMPLETE.json").unlink(missing_ok=True)
+    for epoch in range(first_epoch,epochs):
         order=list(range(len(train)));random.Random(a.seed+epoch).shuffle(order)
         model.train()
         if encoder:encoder.train()
-        for start in range(cursor if epoch==first_epoch else 0,len(order),a.accumulate):
+        next_cursor = cursor if epoch == first_epoch else 0
+        for start in range(next_cursor, len(order), a.accumulate):
             begin=time.perf_counter();batch=order[start:start+a.accumulate]
             optimizer.zero_grad(set_to_none=True);loss_sum=0.;tokens=0;data_seconds=0.
             if a.device.startswith("cuda"):torch.cuda.reset_peak_memory_stats()
@@ -110,6 +117,7 @@ def main():
             grad=torch.nn.utils.clip_grad_norm_([v for g in groups for v in g["params"]],1.)
             if not torch.isfinite(grad):raise FloatingPointError("Nonfinite gradient")
             optimizer.step();updates+=1
+            next_cursor = start + len(batch)
             if a.device.startswith("cuda"):torch.cuda.synchronize()
             elapsed=time.perf_counter()-begin;training_seconds+=elapsed
             log(dict(event="update",update=updates,epoch=epoch,loss=loss_sum/len(batch),
@@ -118,8 +126,10 @@ def main():
                      peak_gpu_gib=torch.cuda.max_memory_allocated()/2**30 if a.device.startswith("cuda") else None))
             if updates%a.checkpoint_steps==0 or stop[0] or (a.max_updates and updates>=a.max_updates):
                 save(epoch,start+len(batch))
-            if stop[0] or (a.max_updates and updates>=a.max_updates):
+            if stop[0]:
                 log(dict(event="stopped_at_update_boundary",update=updates));return
+            if updates >= a.max_updates:
+                break
         model.eval()
         if encoder:encoder.eval()
         errors=[];validation_start=time.perf_counter()
@@ -133,7 +143,10 @@ def main():
         validation_elapsed=time.perf_counter()-validation_start;validation_seconds+=validation_elapsed
         mae=sum(errors)/len(errors);improved=mae<best_mae;best_mae=min(best_mae,mae)
         log(dict(event="validation",epoch=epoch,update=updates,queries=len(errors),mae=mae,seconds=validation_elapsed))
-        save(epoch+1,0)
+        if next_cursor == len(order):
+            save(epoch + 1, 0)
+        else:
+            save(epoch, next_cursor)
         # Retain epoch results; only fixed-size last-state is used for resuming.
         import shutil
         shutil.copyfile(out/"last-scorer.pt",out/f"scorer-{epoch}.pt")
@@ -142,5 +155,7 @@ def main():
             shutil.copyfile(out/"last-scorer.pt",out/"best-scorer.pt")
             if encoder:shutil.copyfile(out/"last-encoders.pt",out/"best-encoders.pt")
         if stop[0]:return
+        if updates >= a.max_updates:
+            break
     (out/"COMPLETE.json").write_text(json.dumps(dict(updates=updates,best_validation_mae=best_mae,time=time.time(),training_seconds=training_seconds,validation_seconds=validation_seconds)))
 if __name__=="__main__":main()

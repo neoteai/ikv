@@ -26,6 +26,11 @@ def load_dense_index(path, *, camera_keys, patch_size, grid_shape,
         if value.ndim != 3 or tuple(value.shape[:2]) != (full_frames, spatial) or not torch.isfinite(value).all():
             raise ValueError(f"dense IKV {name} requires finite [F,spatial,D]")
         result[name] = value[slice(start,end)].float()
+    if "task_reference_dino" in payload:
+        reference = torch.as_tensor(payload["task_reference_dino"]).float()
+        if reference.shape != (result["dino_features"].shape[-1],) or not torch.isfinite(reference).all() or not reference.norm():
+            raise ValueError("Invalid dense-index task-reference DINO vector")
+        result["task_reference_dino"] = reference
     if "task_relevance" in payload:
         value = torch.as_tensor(payload["task_relevance"])
         if value.shape != (full_frames, spatial) or not torch.isfinite(value).all() or ((value < 0) | (value > 1)).any():

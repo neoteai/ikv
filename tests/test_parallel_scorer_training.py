@@ -51,11 +51,12 @@ def test_exact_resumption_matches_uninterrupted(monkeypatch,tmp_path):
     run("whole",3);run("split",1);run("split",3,True)
     a=torch.load(tmp_path/"whole/last-state.pt",weights_only=True)
     b=torch.load(tmp_path/"split/last-state.pt",weights_only=True)
-    assert a["updates"]==b["updates"]==3 and a["cursor"]==b["cursor"]==3
+    assert a["updates"] == b["updates"] == 3
+    assert (a["epoch"], a["cursor"]) == (b["epoch"], b["cursor"]) == (1, 0)
     for k in a["model"]:torch.testing.assert_close(a["model"][k],b["model"][k],rtol=0,atol=0)
     for key,state in a["optimizer"]["state"].items():
         for k,v in state.items():torch.testing.assert_close(v,b["optimizer"]["state"][key][k],rtol=0,atol=0)
-    # Resume at epoch boundary performs validation and marks completion.
+    # Resuming a completed epoch preserves the completed run.
     run("split",4,True)
     assert (tmp_path/"split/COMPLETE.json").exists()
 
@@ -116,3 +117,70 @@ def test_distributed_sensitivity_gradient_matches_global_objective():
         objective=2*(weights[sl]*losses[sl]).sum()+.01*losses[sl].mean()
         local.append(torch.autograd.grad(objective,x,retain_graph=True)[0])
     torch.testing.assert_close(torch.stack(local).mean(),global_gradient)
+
+
+def test_sft_regression_matches_paper_for_tied_labels():
+    from training.parallel_scorer.data import regression_loss
+
+    logits = torch.tensor([0., 0., 10.], requires_grad=True)
+    targets = torch.tensor([100., 100., 0.])
+    supervised = torch.tensor([True, True, False])
+    loss = regression_loss(logits, targets, supervised)
+    torch.testing.assert_close(loss, torch.tensor(.25))
+    loss.backward()
+    torch.testing.assert_close(logits.grad, torch.tensor([-.125, -.125, 0.]))
+
+
+def test_fifo_calibration_averages_tasks_and_draws(tmp_path):
+    from types import SimpleNamespace
+    from training.parallel_scorer.train_rl import calibrate_reward
+
+    packet = dict(features=torch.zeros(3, 8), text=torch.zeros(1, 8),
+                  modalities=torch.zeros(3, dtype=torch.long), times=torch.tensor([0., 1., 2.]),
+                  xy=torch.zeros(3, 2), sensors=torch.zeros(3, dtype=torch.long),
+                  ids=["a", "b", "c"], query_time=2., encoder_revision="test")
+    packet_file = tmp_path / "features.pt"
+    torch.save(packet, packet_file)
+    rows = []
+    for number in (1, 3):
+        batch = tmp_path / f"{number}.pt"
+        torch.save({"value": number}, batch)
+        rows.append(dict(id=str(number), task=str(number), feature_path=str(packet_file),
+                         n0_batch=str(batch), query_frame=2, target_raw_frame=3,
+                         alignment_provenance=True, video_candidate_map=[0, 1, 2, -1]))
+
+    class Reward:
+        trainer = SimpleNamespace(patch_size=(1, 1, 1))
+
+        def prepare(self, raw, seed, time):
+            return dict(**raw, latent_dict={"targets": torch.zeros(1, 1, 4, 1, 1)}, action_dict={})
+
+        def evaluate(self, prepared, video, budgets, tactile):
+            assert video.tolist() == [0., 1., 1., 0.]
+            return None, dict(video=prepared["value"], action=4., tactile=0.), None
+
+    cfg = dict(calibration_queries_per_task=1, calibration_draws=2, budget_choices=[[2, 0, 0]])
+    result = calibrate_reward(Reward(), rows, "test", cfg)
+    assert result == dict(reward_scales=[2., 4., 1e-6], query_ids=["1", "3"], draws_per_query=2)
+
+
+def test_stage3_checkpoint_accepts_online_backend_with_training_budgets(tmp_path):
+    from types import SimpleNamespace
+    from server_test_helpers import TWAMServer
+
+    capacities = dict(video_capacity=8, action_capacity=4, tactile_capacity=4)
+    live = dict(**capacities, score_backend="parallel", history_storage="cpu_archive",
+                query_weight=0, action_query_weight=0, tactile_query_weight=0,
+                sys2_task="pick", sys2_endpoint="http://localhost:8097")
+    (tmp_path / "train_meta.json").write_text(json.dumps(dict(
+        kv_retention=capacities, ikv_train_capacity=16, use_ikv_training=True,
+        parallel_scorer_sha256="abc", kv_semantic_provenance="stage1")))
+    server = TWAMServer.__new__(TWAMServer)
+    server.job_config = SimpleNamespace(wan22_pretrained_model_name_or_path=str(tmp_path),
+                                       kv_retention=live, ikv_train_capacity=16,
+                                       use_ikv_training=True, kv_cache_policy="global")
+    server._check_train_serve_consistency()
+    assert server._expected_scorer_sha256 == "abc"
+    live.update(video_capacity=7, tactile_capacity=5)
+    with pytest.raises(RuntimeError, match="video_capacity"):
+        server._check_train_serve_consistency()

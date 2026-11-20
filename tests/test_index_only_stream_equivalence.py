@@ -15,7 +15,7 @@ def test_indexed_stream_matches_fifo_through_repeated_grounding_without_eviction
         for sa in model.mot.shared_attn:
             sa.attn_caches["test"]["k"].zero_()
             sa.attn_caches["test"]["v"].zero_()
-    indexed.configure_global_retention("test",top_k=3,seed=17)
+    indexed.configure_global_retention("test",video_capacity=288,action_capacity=288,tactile_capacity=288,task_reference_dino=(1.,0.,0.,0.,0.))
     def compare_step(t,action,update,cold=False):
         original=model_input(t,action)
         if batch==2:

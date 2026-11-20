@@ -16,21 +16,26 @@ def rgb(a=255,b=0):return np.full((2,2,3),[a,b,0],dtype=np.uint8)
 def candidate(frame,t):return Candidate(frame,t,(Region(frame,0),))
 @unittest.skipUnless((Path(SOURCE)/"n0_twam/models/heuristic_score.py").is_file(),"canonical source required")
 class FormulaTests(unittest.TestCase):
-    def bridge(self):return FormulaBridge(SOURCE,world_time_hz=25,encoder=Encoder())
+    def bridge(self):return FormulaBridge(SOURCE,world_time_hz=25,task_reference_dino=[1.,0.],encoder=Encoder())
     def test_world_steps_raw_unit_sum_causal(self):
         b=self.bridge()
         b.register_frame("a",0,{0:rgb()})
         b.register_frame("b",8/25,{0:rgb()})
-        self.assertEqual(b.score([candidate("a",0)],"",0)["a"],3.)
+        self.assertEqual(b.score([candidate("a",0)],"",0)["a"],2.)
         value=b.score([candidate("a",0),candidate("b",8/25)],"",8/25)
-        self.assertAlmostEqual(value["a"],1+2*math.exp(-1),places=6)
-        self.assertEqual(value["b"],3.)
+        self.assertAlmostEqual(value["a"],2*math.exp(-1),places=6)
+        self.assertEqual(value["b"],2.)
         self.assertEqual(value,b.score([candidate("a",0),candidate("b",8/25)],"different",8/25,subtask="ignored"))
     def test_contact_term_and_zero_feature(self):
         b=self.bridge();b.register_frame("a",0,{0:rgb()},contact_duration={0:8})
-        self.assertAlmostEqual(b.score([candidate("a",0)],"",0)["a"],2+math.exp(-1),places=6)
+        self.assertAlmostEqual(b.score([candidate("a",0)],"",0)["a"],3-math.exp(-1),places=6)
         b.register_frame("zero",.1,{0:rgb(0,0)})
-        self.assertEqual(b.score([candidate("zero",.1)],"",.1)["zero"],2.)
+        self.assertEqual(b.score([candidate("zero",.1)],"",.1)["zero"],1.)
+    def test_signed_task_reference_cosine(self):
+        bridge = FormulaBridge(SOURCE, world_time_hz=25, task_reference_dino=[-1.,0.], encoder=Encoder())
+        bridge.register_frame("a", 0, {0:rgb()})
+        self.assertEqual(bridge.score([candidate("a",0)], "task", 0)["a"], 0.)
+
     def test_retry_isolation_and_reset(self):
         b=self.bridge();b.register_frame("a",0,{0:rgb()});b.register_frame("a",0,{0:rgb()})
         self.assertEqual(b.encoded_images,1)
@@ -46,7 +51,7 @@ class FormulaTests(unittest.TestCase):
         # cosine .8 matches .75 gate, unlike the removed .9 gate.
         b.register_frame("b",8/25,{0:rgb(204,153)})
         v=b.score([candidate("a",0)],"",8/25)["a"]
-        self.assertAlmostEqual(v,1+2*math.exp(-1),places=6)
+        self.assertAlmostEqual(v,2*math.exp(-1),places=6)
     def test_area_mapping_arbitrary_dino_grid(self):
         grid=torch.tensor([[1.,2.],[3.,4.]])
         self.assertEqual(FormulaBridge._region_score(grid,(0,0,.5,.5)),1.)
@@ -61,7 +66,7 @@ class FormulaTests(unittest.TestCase):
         for name,t,pixels in [("a",0,rgb()),("b",.32,rgb(204,153)),("c",.64,rgb(0,255))]:
             fresh.register_frame(name,t,{0:pixels})
         self.assertEqual(rebuilt,fresh.score([candidate("a",0),candidate("b",.32)],"",.64))
-        self.assertEqual(b.score([candidate("a",0)],"",0)["a"],3.)
+        self.assertEqual(b.score([candidate("a",0)],"",0)["a"],2.)
         self.assertEqual(rebuilt,b.score([candidate("a",0),candidate("b",.32)],"",.64))
     def test_reject_fake_planner_interaction(self):
         with self.assertRaisesRegex(ValueError,"Planner"):

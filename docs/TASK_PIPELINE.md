@@ -1,7 +1,7 @@
 # Native RGB task pipeline
 
 Supported modes are baseline and ikv; both use full RGB observations.
-See IKV_POST_TRAINING.md and ROBODOJO_RGB_TRAINING.md.
+See the [executor training guide](IKV_POST_TRAINING.md).
 
 Task JSON specifies source format/path, prompt, robot camera/tactile mapping,
 action representation, model paths and training recipe. Combined child tasks
@@ -15,7 +15,7 @@ retain their independent topology, action channels and normalization.
     python script/task_pipeline.py check --task /path/to/task.json --mode ikv
     python script/task_pipeline.py train --task /path/to/task.json --mode ikv --gpus 8 --dry-run
 
-RGB-only tasks omit tactile preparation. Features are full-grid DINOv3 and configured
+RGB-only tasks omit tactile preparation. Features are full-grid DINOv2 and configured
 tactile/contact metadata under ikv_index; motion sidecars are not required.
 Source frames, causal VAE anchors, semantic provenance, task identity and complete
 corpus counts must pass validation. Missing tasks must not be silently filtered.

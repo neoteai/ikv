@@ -11,26 +11,25 @@ from test_global_kv_retention import tiny_model
 from test_ikv_training import case
 
 
-def prepared_case(capacity, version):
+def prepared_case(capacity):
     hidden, text, timestep, temb, rope, memory = case()
     memory["splits"] = [4, 4, 2, 2, 2, 2, 0]
     memory["config"]["capacity"] = capacity
     memory["config"]["retention"].update(
         query_weight=0.0, action_query_weight=0.0, tactile_query_weight=0.0)
-    if version == 2:
-        memory["config"]["retention"].update(
-            version=2, video_capacity=2, action_capacity=1,
-            tactile_capacity=1, persistence_weight=0.0)
+    memory["config"]["retention"].update(
+        video_capacity=capacity//2, action_capacity=capacity//4,
+        tactile_capacity=capacity-capacity//2-capacity//4, persistence_weight=0.0)
     return hidden, text, timestep, temb, rope, memory
 
 
-@pytest.mark.parametrize("capacity,version", [(32, 1), (4, 1), (4, 2)])
+@pytest.mark.parametrize("capacity", [32, 4])
 @pytest.mark.parametrize("checkpoint", [False, True])
-def test_one_pass_matches_recurrent_output_and_gradient(capacity, version, checkpoint):
+def test_one_pass_matches_recurrent_output_and_gradient(capacity, checkpoint):
     left = tiny_model(False).mot
     right = deepcopy(left)
     left.gradient_checkpointing = right.gradient_checkpointing = checkpoint
-    hidden, text, timestep, temb, rope, memory = prepared_case(capacity, version)
+    hidden, text, timestep, temb, rope, memory = prepared_case(capacity)
     a = hidden.detach().clone().requires_grad_()
     b = hidden.detach().clone().requires_grad_()
     expected = run_ikv_training(left, a, text, timestep, temb, rope, memory)
@@ -45,7 +44,7 @@ def test_one_pass_matches_recurrent_output_and_gradient(capacity, version, check
 
 
 def test_evicted_recent_and_retained_old_tokens():
-    *_, memory = prepared_case(4, 1)
+    *_, memory = prepared_case(4)
     plan = build_ikv_support_plan(memory, torch.device("cpu"))
     clean = memory["layout"]["clean"]
     phase = memory["layout"]["phase"]
@@ -57,7 +56,7 @@ def test_evicted_recent_and_retained_old_tokens():
 
 
 def test_query_usage_weights_must_be_zero():
-    *_, memory = prepared_case(4, 1)
+    *_, memory = prepared_case(4)
     memory["config"]["retention"]["query_weight"] = 1.0
     with pytest.raises(ValueError, match="zero query-usage"):
         build_ikv_support_plan(memory, torch.device("cpu"))
@@ -67,21 +66,23 @@ def test_serving_skips_query_usage_when_all_weights_are_zero(monkeypatch):
     from test_global_kv_retention import model_input
     model = tiny_model(False)
     model.configure_global_retention(
-        "test", query_weight=0.0, action_query_weight=0.0,
+        "test", video_capacity=8, action_capacity=8, tactile_capacity=8, query_weight=0.0, action_query_weight=0.0,
         tactile_query_weight=0.0)
     policy = model.mot.retention_policies["test"]
     def unexpected(*args, **kwargs):
         raise AssertionError("query usage should not be measured")
     monkeypatch.setattr(policy, "measure_usage", unexpected)
     with torch.no_grad():
-        model(model_input(), update_cache=2, cache_name="test")
+        observed = model_input()
+        observed["kv_index"] = {"dino": torch.ones(4, 3)}
+        model(observed, update_cache=2, cache_name="test")
     assert policy.data["query_mass"].eq(0).all()
     assert policy.data["query_exposure"].eq(0).all()
 
 
 def test_future_truth_and_same_phase_condition_do_not_leak():
     model = tiny_model(False).mot
-    hidden, text, timestep, temb, rope, memory = prepared_case(4, 1)
+    hidden, text, timestep, temb, rope, memory = prepared_case(4)
     memory["rows"]["dino"] = torch.randn(len(memory["layout"]["seq"]), 3)
     changed = deepcopy(memory)
     phase = memory["layout"]["phase"]
@@ -102,7 +103,7 @@ def test_future_truth_and_same_phase_condition_do_not_leak():
 
 
 def test_random_v2_capacity_respects_modality_minima_and_is_reproducible():
-    *_, memory = prepared_case(10, 2)
+    *_, memory = prepared_case(10)
     memory["config"]["retention"].update(
         video_capacity=4, action_capacity=3, tactile_capacity=3)
     memory["config"]["sample_capacity"] = True
@@ -129,7 +130,7 @@ def test_random_v2_capacity_respects_modality_minima_and_is_reproducible():
 def test_random_budget_one_pass_matches_fixed_budget_recurrent():
     left = tiny_model(False).mot
     right = deepcopy(left)
-    hidden, text, timestep, temb, rope, memory = prepared_case(10, 2)
+    hidden, text, timestep, temb, rope, memory = prepared_case(10)
     memory["config"]["retention"].update(
         video_capacity=4, action_capacity=3, tactile_capacity=3)
     memory["config"]["sample_capacity"] = True
@@ -149,7 +150,7 @@ def test_random_budget_one_pass_matches_fixed_budget_recurrent():
 def test_sampled_k_does_not_depend_on_future_layout():
     from n0_twam.models.global_kv_retention import RetentionConfig
     from n0_twam.models.ikv_training import sample_ikv_capacity
-    *_, memory = prepared_case(10, 2)
+    *_, memory = prepared_case(10)
     memory["config"]["retention"].update(
         video_capacity=4, action_capacity=3, tactile_capacity=3)
     memory["config"]["sample_capacity"] = True
@@ -189,14 +190,14 @@ def test_refined_mask_preserves_visibility_and_coarse_full_block_order(q_len, kv
     assert torch.equal(actual, expected[..., :actual.shape[-2], :actual.shape[-1]])
 
 
-@pytest.mark.parametrize("capacity,version", [(32, 1), (4, 1), (4, 2)])
+@pytest.mark.parametrize("capacity", [32, 4])
 @pytest.mark.parametrize("checkpoint", [False, True])
-def test_compact_matches_masked_output_and_full_gradients(capacity, version, checkpoint):
+def test_compact_matches_masked_output_and_full_gradients(capacity, checkpoint):
     from n0_twam.models.compact_ikv_attention import build_compact_ikv_groups
     reference = tiny_model(False).mot
     compact = deepcopy(reference)
     reference.gradient_checkpointing = compact.gradient_checkpointing = checkpoint
-    hidden, text, timestep, temb, rope, memory = prepared_case(capacity, version)
+    hidden, text, timestep, temb, rope, memory = prepared_case(capacity)
     plan = build_ikv_support_plan(memory, torch.device("cpu"))
     groups = build_compact_ikv_groups(memory["layout"], plan)
     phase = memory["layout"]["phase"]
@@ -233,11 +234,11 @@ def test_compact_matches_masked_output_and_full_gradients(capacity, version, che
                 msg=lambda m: name + ": " + m)
 
 
-@pytest.mark.parametrize("capacity,version", [(32, 1), (4, 1), (4, 2)])
+@pytest.mark.parametrize("capacity", [32, 4])
 @pytest.mark.parametrize("padding", [0, 3])
-def test_direct_retention_groups_equal_dense_plan(capacity, version, padding):
+def test_direct_retention_groups_equal_dense_plan(capacity, padding):
     from n0_twam.models.compact_ikv_attention import build_compact_ikv_groups
-    *_, memory = prepared_case(capacity, version)
+    *_, memory = prepared_case(capacity)
     # Nonconsecutive phases and invalid trailing tokens must not enter any group.
     memory["layout"]["phase"] *= 3
     if padding:
@@ -260,7 +261,7 @@ def test_direct_retention_groups_equal_dense_plan(capacity, version, padding):
 
 def test_dense_history_observes_new_frames_once_with_identical_retention(monkeypatch):
     from n0_twam.models.multimodal_kv_retention import MultimodalKVRetention
-    *_, memory = prepared_case(4, 2)
+    *_, memory = prepared_case(4)
     memory["config"]["retention"].update(persistence_weight=0.5, content_capacity=3)
     torch.manual_seed(82)
     dense = torch.randn(1, 2, 4, 3)

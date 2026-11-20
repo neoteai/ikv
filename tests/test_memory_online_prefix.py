@@ -9,9 +9,9 @@ class Encoder:
         return torch.cat([torch.full((64,2),float(np.asarray(x)[0,0,0])) for x in images])
 class Scorer:
     info={"encoder_revision":"test"}
-    def score(self,packet,budgets):
+    def logits(self,packet):
         assert packet["times"].max()<=packet["query_time"]
-        return {"scores":packet["features"][:,0]}
+        return packet["features"][:,0]
 
 def test_online_observation_prefix_is_causal_and_native_ordered():
     bank=ObservedPrefix(Encoder(),Scorer(),"task")
@@ -31,8 +31,8 @@ def test_online_observation_prefix_is_causal_and_native_ordered():
 
 class ContextScorer:
     info={"encoder_revision":"test"}
-    def score(self,packet,budgets):
-        return {"scores":packet["features"][:,0]+packet["features"][:,0].mean()}
+    def logits(self,packet):
+        return packet["features"][:,0]+packet["features"][:,0].mean()
 
 class CountingEncoder(Encoder):
     calls=0

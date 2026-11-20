@@ -28,6 +28,7 @@ class ScorerConfig:
             "p1m": dict(width=256, layers=1, heads=4),
             "p5m": dict(width=384, layers=2, heads=6),
             "p8m": dict(width=512, layers=2, heads=8),
+            "p10m": dict(width=448, layers=3, heads=7, ff_chunk=1024),
             "p13m": dict(width=512, layers=3, heads=8),
             "small": dict(width=512, layers=4, heads=8),
             "medium": dict(width=768, layers=6, heads=12),

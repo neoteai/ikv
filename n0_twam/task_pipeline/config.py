@@ -192,7 +192,7 @@ def training_config(task, mode, world_size, *, require_ready=True):
                 cfg.kv_retention[field] = task['features'][field]
     cfg.ikv_index_root_name = 'ikv_index' if ikv else None
     cfg.kv_semantic_encoder = dict(runtime.get('semantic_encoder', {}) or {})
-    semantic_enabled = cfg.kv_semantic_encoder.get('backend', 'dinov3') != 'dinov3'
+    semantic_enabled = cfg.kv_semantic_encoder.get('backend', 'dinov2') != 'dinov2'
     if semantic_enabled and ikv:
         if cfg.kv_retention.get('version', 2) != 2:
             raise ValueError('semantic patch scoring requires IKV retention version 2')

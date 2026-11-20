@@ -1,4 +1,4 @@
-"""Cold clamped actions must survive the first real-observation grounding."""
+"""Denoising uses the cold action condition; only grounding commits executed actions."""
 import pytest
 import torch
 from test_dense_kv_index_server import dense_server, TWAMServer
@@ -22,14 +22,14 @@ def prepared(monkeypatch, *, cfg=False, clamp=True, policy="global"):
     return server._repeat_input_for_cfg(data)
 
 @pytest.mark.parametrize("cfg", [False, True])
-def test_only_clamped_first_action_frame_is_observed(monkeypatch, cfg):
+def test_clamped_first_frame_remains_a_denoising_condition(monkeypatch, cfg):
     data = prepared(monkeypatch, cfg=cfg)
     batch = 2 if cfg else 1
     rows = token_rows({"grid_id":data["grid_id"], "index":data.get("kv_index"),
                       "actions":data["noisy_latents"]},
                      batch_size=batch, length=4, main_count=4, action_mode=True,
                      update_cache=1, device="cpu")
-    assert rows["observation_flag"].tolist() == [True,True,False,False]
+    assert rows["observation_flag"].tolist() == [False]*4
     assert data["noisy_latents"][:,:,0].eq(0).all()
     assert data["timesteps"][:,0].eq(0).all()
 
@@ -39,40 +39,23 @@ def test_unclamped_or_legacy_actions_keep_original_contract(monkeypatch,policy,c
     assert "kv_index" not in data
 
 @torch.no_grad()
-def test_prediction_clear_preserves_exactly_seed_actions(monkeypatch):
+def test_prediction_clear_releases_conditioned_actions(monkeypatch):
     model=tiny_model()
     data=prepared(monkeypatch)
     data["tactile_global_latent"] = torch.randn(1,1,48,2,4,4)
     data["tactile_sensor_ids"] = torch.zeros(1,1,dtype=torch.long)
     model(data, update_cache=1, cache_name="test", action_mode=True)
     before=model.get_global_retention("test")
-    assert before["observation_flag"].sum()==2
+    assert not before["observation_flag"].any()
     model.clear_pred_cache("test")
     for attention in model.mot.shared_attn:
         cache=attention.attn_caches["test"]
-        assert cache["mask"].sum()==2
+        assert not cache["mask"].any()
         assert not cache["is_pred"][cache["mask"]].any()
     after=model.get_global_retention("test")
-    assert len(after["token_uid"])==2
-    assert after["kind"].eq(1).all()
-    assert after["observation_flag"].all()
-
-@torch.no_grad()
-def test_seed_metadata_does_not_change_current_action_prediction(monkeypatch):
-    from copy import deepcopy
-    reference=tiny_model()
-    changed=tiny_model()
-    changed.load_state_dict(reference.state_dict())
-    data=prepared(monkeypatch)
-    data["tactile_global_latent"]=torch.randn(1,1,48,2,4,4)
-    data["tactile_sensor_ids"]=torch.zeros(1,1,dtype=torch.long)
-    old=deepcopy(data)
-    old.pop("kv_index")
-    expected=reference(old,update_cache=1,cache_name="test",action_mode=True)
-    actual=changed(data,update_cache=1,cache_name="test",action_mode=True)
-    for a,b in zip(actual,expected):
-        torch.testing.assert_close(a,b,rtol=0,atol=0)
-    for a,b in zip(reference.mot.shared_attn,changed.mot.shared_attn):
-        x,y=a.attn_caches["test"],b.attn_caches["test"]
-        for key in ("k","v","mask","id"):
-            torch.testing.assert_close(x[key],y[key],rtol=0,atol=0)
+    assert len(after["token_uid"])==0
+    model(data, update_cache=2, cache_name="test", action_mode=True)
+    committed = model.get_global_retention("test")
+    actions = committed["kind"] == 1
+    assert actions.sum() == 4
+    assert committed["observation_flag"][actions].all()

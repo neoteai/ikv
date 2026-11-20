@@ -6,7 +6,8 @@ import torch
 import torch.nn.functional as F
 
 from server_test_helpers import _server, TWAMServer
-from n0_twam.models.global_kv_retention import GlobalKVRetention, token_rows
+from n0_twam.models.global_kv_retention import RetentionConfig, token_rows
+from n0_twam.models.multimodal_kv_retention import MultimodalKVRetention
 from n0_twam.utils.utils import get_mesh_id
 
 
@@ -100,7 +101,7 @@ def test_backfill_matches_time_camera_patch_order_and_keeps_seed(frame_start):
     index = {'observation_flag': flags, 'dino': torch.full((16, 1), .9)}
     rows = token_rows({'grid_id': grid, 'index': index}, batch_size=1, length=16,
                       main_count=16, action_mode=False, update_cache=1, device='cpu')
-    policy = GlobalKVRetention(16, 'cpu')
+    policy = MultimodalKVRetention(16, 'cpu', RetentionConfig(video_capacity=15, action_capacity=1, tactile_capacity=0))
     mask = torch.zeros(16, dtype=torch.bool)
     policy.commit(torch.arange(16), rows, mask)
     mask[:] = True
@@ -117,7 +118,7 @@ def test_backfill_matches_time_camera_patch_order_and_keeps_seed(frame_start):
     assert policy.t0 == (0 if frame_start == 0 else None)
     assert len(server.vae.inputs) == 1 and len(server.dino_inputs) == 2
     # A permutation with the right token count must not silently label wrong patches.
-    handle['grid_position'] = handle['grid_position'].flip(0)
+    handle['token_uid'] = handle['token_uid'].flip(0)
     with pytest.raises(ValueError, match='grid'):
         server._backfill_predicted_video_index(latent_chunk(), frame_start, handle)
 
@@ -165,7 +166,7 @@ def test_real_grounding_replaces_predicted_video_action_and_index(monkeypatch):
     model = tiny_model()
     # Leave enough room so this test isolates grounding from capacity eviction.
     model.create_empty_cache('test', 4, 16, 8, torch.device('cpu'), torch.float32, 1)
-    model.configure_global_retention('test')
+    model.configure_global_retention('test', video_capacity=24, action_capacity=12, tactile_capacity=12, task_reference_dino=(1., 0.))
     server.transformer = model
     cursor = model.global_cache_cursor('test')
     model(model_input(5), update_cache=1, cache_name='test')
@@ -238,7 +239,7 @@ def test_real_generation_loop_labels_once_between_experts_and_rolls_back(monkeyp
 
     class Transformer:
         def __init__(self):
-            self.policy = GlobalKVRetention(64, 'cpu')
+            self.policy = MultimodalKVRetention(64, 'cpu', RetentionConfig(video_capacity=48, action_capacity=16, tactile_capacity=0))
             self.mask = torch.zeros(64, dtype=torch.bool)
 
         @contextmanager

@@ -171,18 +171,24 @@ def _identity(config):
 
 
 def load_patch_encoder(config, *, device="cpu", prompt=None):
-    """Local assets only. DINOv3 raw patches are the default without text scoring.
+    """Local assets only. DINOv2 raw patches are the default without text scoring.
 
     Semantic config keys: backend, repo (local official DINO checkout),
     backbone_weights, head_weights, bpe, model (SigLIP2),
     image_size, task_temperature, task_bias.
     """
     config = dict(config)
-    backend = config.get("backend", "dinov3")
+    backend = config.get("backend", "dinov2")
     dtypes = {"float32": torch.float32, "float16": torch.float16, "bfloat16": torch.bfloat16}
     if config.get("dtype", "float32") not in dtypes:
         raise ValueError("dtype must be float32, float16, or bfloat16")
     dtype = dtypes[config.get("dtype", "float32")]
+    if backend == "dinov2":
+        from .dinov2 import FrozenDinoV2PatchEncoder
+        if not config.get("model"):
+            raise ValueError("Set kv_index_dino_model_name_or_path to a local DINOv2 checkpoint")
+        return FrozenDinoV2PatchEncoder.from_pretrained(config["model"], device=device,
+            image_size=tuple(config.get("image_size", (224, 224))), torch_dtype=dtype)
     if backend == "dinov3":
         return FrozenDinoV3PatchEncoder.from_pretrained(
             config["model"], local_files_only=True, device=device,

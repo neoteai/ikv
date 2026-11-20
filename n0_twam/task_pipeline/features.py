@@ -1,4 +1,4 @@
-"""Bounded-memory full-grid native RGB DINOv3 sidecars."""
+"""Bounded-memory full-grid native RGB DINOv2 sidecars."""
 import json
 import os
 from pathlib import Path
@@ -158,20 +158,20 @@ def build_tactile_payload(task, root, chunk, name, ids, anchors, encoder):
             count=np.where(row,count+1,0);result.append(count.copy())
         # The converted action clock is 30Hz, each WAN world step spans 12 frames.
         return np.asarray(result,dtype=np.float32)/12.
-    return dict(contact_provenance=contact_sources, tactile_camera_keys=keys, tactile_grid_shape=[4, 4], tactile_semantic_backend='dinov3-native-rgb', tactile_dino_features=torch.stack(features, dim=1), frame_contact_duration=torch.from_numpy(duration(contact.any(1))[anchor_ids]), tactile_contact_duration=torch.from_numpy(duration(contact)[anchor_ids]))
+    return dict(contact_provenance=contact_sources, tactile_camera_keys=keys, tactile_grid_shape=[4, 4], tactile_semantic_backend='dinov2-native-rgb', tactile_dino_features=torch.stack(features, dim=1), frame_contact_duration=torch.from_numpy(duration(contact.any(1))[anchor_ids]), tactile_contact_duration=torch.from_numpy(duration(contact)[anchor_ids]))
 
 def build_features(task, device='cuda'):
-    from n0_twam.preprocessing.dinov3 import FrozenDinoV3PatchEncoder
+    from n0_twam.preprocessing.dinov2 import FrozenDinoV2PatchEncoder
     root = paths(task)['dataset']
     keys = list(task['robot']['cameras'].values())
     model = task['runtime'].get('dino_model')
     semantic_config = dict(task['runtime'].get('semantic_encoder', {}) or {})
-    semantic_enabled = semantic_config.get('backend', 'dinov3') != 'dinov3'
-    tactile_semantics = task.get('features', {}).get('tactile_semantic_backend') == 'dinov3'
+    semantic_enabled = semantic_config.get('backend', 'dinov2') != 'dinov2'
+    tactile_semantics = task.get('features', {}).get('tactile_semantic_backend') == 'dinov2'
     if tactile_semantics and semantic_enabled:
-        raise ValueError('tactile DINOv3 requires the raw DINOv3 visual backend')
+        raise ValueError('tactile DINOv2 requires the raw DINOv2 visual backend')
     if not semantic_enabled and (not model or not Path(model).is_dir()):
-        raise FileNotFoundError('Set runtime.dino_model to local DINOv3 weights; no implicit downloads')
+        raise FileNotFoundError('Set runtime.dino_model to local DINOv2 weights; no implicit downloads')
     progress_path = root / 'features.progress.json'
     progress = dict(task_fingerprint=fingerprint(task), builder_version=4 if tactile_semantics else 2 if semantic_enabled else 1)
     if progress_path.exists():
@@ -185,7 +185,8 @@ def build_features(task, device='cuda'):
         from n0_twam.preprocessing.semantic_patch import load_patch_encoder
         encoder = load_patch_encoder(semantic_config, device=device, prompt=task['prompt'])
     else:
-        encoder = FrozenDinoV3PatchEncoder.from_pretrained(model, device=device, torch_dtype=torch.bfloat16, image_size=tuple(task['runtime'].get('dino_image_size', [224, 224])))
+        encoder = FrozenDinoV2PatchEncoder.from_pretrained(model, device=device, torch_dtype=torch.bfloat16, image_size=tuple(task['runtime'].get('dino_image_size', [224, 224])))
+    task_reference = None if semantic_enabled else encoder.reference(task['runtime']['task_reference_image'])
     latent_files = sorted((root / 'latents').glob(f'chunk-*/{keys[0]}/episode_*.pth'))
     if not latent_files:
         raise FileNotFoundError('Encode RGB latents first')
@@ -215,10 +216,10 @@ def build_features(task, device='cuda'):
             semantic_matches = old.get('semantic_provenance') == encoder.provenance() and 'task_relevance' in old
         if not semantic_enabled and dense_dest.exists():
             old = torch.load(dense_dest, map_location='cpu', weights_only=True)
-            semantic_matches = old.get('dino_provenance') == encoder.provenance()
+            semantic_matches = old.get('dino_provenance') == encoder.provenance() and torch.equal(old.get('task_reference_dino', torch.empty(0)), task_reference)
         if tactile_semantics and dense_dest.exists():
             old = torch.load(dense_dest, map_location='cpu', weights_only=True)
-            semantic_matches = semantic_matches and old.get('tactile_semantic_backend') == 'dinov3-native-rgb'
+            semantic_matches = semantic_matches and old.get('tactile_semantic_backend') == 'dinov2-native-rgb'
         if semantic_matches and _existing_sidecars_match(dense_dest, ids, anchors, keys):
             print(f'Skipped existing features {lp.name}', flush=True)
             continue
@@ -229,6 +230,7 @@ def build_features(task, device='cuda'):
         dense = build_payloads(streams, ids, anchors, encoder)
         if not semantic_enabled:
             dense['dino_provenance'] = encoder.provenance()
+            dense['task_reference_dino'] = task_reference
         if tactile_semantics:
             dense.update(build_tactile_payload(task, root, chunk, lp.name, ids, anchors, encoder))
         for dest, payload in ((dense_dest, dense),):
@@ -238,4 +240,4 @@ def build_features(task, device='cuda'):
         print(f'Indexed {lp.name}', flush=True)
     if shard_count > 1:
         return
-    (root / 'features.json').write_text(json.dumps(dict(task_fingerprint=fingerprint(task), episodes=len(latent_files), dino_model=model, dino_provenance=encoder.provenance() if not semantic_enabled else None, semantic_provenance=encoder.provenance() if semantic_enabled else None, neoforce='unavailable; zero width', tactile_semantic_backend='dinov3-native-rgb' if tactile_semantics else None), indent=2))
+    (root / 'features.json').write_text(json.dumps(dict(task_fingerprint=fingerprint(task), episodes=len(latent_files), task_reference_dino=task_reference.tolist() if task_reference is not None else None, dino_model=model, dino_provenance=encoder.provenance() if not semantic_enabled else None, semantic_provenance=encoder.provenance() if semantic_enabled else None, neoforce='unavailable; zero width', tactile_semantic_backend='dinov2-native-rgb' if tactile_semantics else None), indent=2))

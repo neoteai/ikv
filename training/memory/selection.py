@@ -87,6 +87,44 @@ def replay(frames, score_prefix, budgets=(3584, 512), video_per_frame=192, actio
     return plan
 
 
+ARCHIVE_VERSION = "native-observation-archive-v1"
+
+
+def select_observed_video(prefix, video_per_frame, video_budget, score_prefix):
+    count = prefix*video_per_frame
+    history_end = max(0,count-video_per_frame)
+    current = torch.arange(history_end,count)
+    quota = video_budget-len(current)
+    history = torch.arange(history_end)
+    if len(history) > quota:
+        scores = torch.as_tensor(score_prefix(prefix)).flatten().float().cpu()
+        if len(scores) != count or not torch.isfinite(scores).all():
+            raise ValueError("Expected one finite score per observed native slot")
+        history = torch.argsort(scores[:history_end],descending=True,stable=True)[:quota].sort().values
+    return torch.cat((history,current))
+
+
+def archive_replay(frames, score_prefix, budgets=(3584,512), video_per_frame=192,
+                   action_per_frame=12, chunk_size=2):
+    """Select from all observed frames; action history remains a sliding window."""
+    if min(frames, video_per_frame, action_per_frame, chunk_size) < 1 or len(budgets) != 2:
+        raise ValueError("Expected positive native geometry and separate video/action budgets")
+    video_budget, action_budget = budgets
+    if video_budget < video_per_frame or action_budget < 0:
+        raise ValueError("Budget cannot hold current visual observation")
+    stages = 2*((frames+chunk_size-1)//chunk_size)
+    plan = torch.full((stages, sum(budgets)), -1, dtype=torch.long)
+    action_base = frames*video_per_frame
+    for group, prefix in enumerate(range(0, frames, chunk_size)):
+        width = min(chunk_size, frames-prefix)
+        selected = select_observed_video(prefix, video_per_frame, video_budget, score_prefix)
+        actions = torch.arange(max(0,prefix*action_per_frame-action_budget),prefix*action_per_frame)+action_base
+        for kind in (0,1):
+            visible = torch.cat((selected,actions))
+            plan[group*2+kind,:len(visible)] = visible
+    return plan
+
+
 def support_from_plan(layout, selected, capacity):
     """Map canonical clean IDs to the actual transformer token layout."""
     seq, phase, clean, kind = (layout[k] for k in ("seq", "phase", "clean", "kind"))

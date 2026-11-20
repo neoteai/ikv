@@ -20,7 +20,7 @@ def binary_contact(value, count, device="cpu"):
     return value.reshape(-1).expand(count).bool().clone()
 
 
-def validate_candidates(candidates):
+def validate_candidates(candidates, *, require_contact=True):
     ids = set()
     for candidate in candidates:
         required = {"id", "time", "modality", "frame", "patch", "grid"}
@@ -40,7 +40,7 @@ def validate_candidates(candidates):
         if (len(grid) != 2 or any(type(n) is not int or n < 1 for n in grid)
                 or type(patch) is not int or not 0 <= patch < grid[0]*grid[1]):
             raise ValueError("invalid Sys1 spatial patch mapping")
-        if candidate["modality"] == "tactile":
+        if candidate["modality"] == "tactile" and (require_contact or "contact" in candidate):
             if type(candidate.get("contact")) is not bool:
                 raise ValueError("tactile contact must be an explicit JSON boolean")
     return candidates
@@ -90,7 +90,8 @@ def validate_scores(output, candidates):
 
 
 class Sys2Client:
-    def __init__(self, endpoint, task, timeout=300):
+    def __init__(self, endpoint, task, timeout=300, *, parallel=False):
+        self.parallel = parallel
         if not endpoint.startswith(("http://", "https://")):
             raise ValueError("Sys2 endpoint must be HTTP(S)")
         self.endpoint, self.task, self.timeout = endpoint.rstrip("/"), task, timeout
@@ -102,7 +103,7 @@ class Sys2Client:
         with urlopen(request, timeout=self.timeout) as response:
             return json.load(response)
 
-    def encode(self, rgb):
+    def encode(self, rgb, sensor=None):
         import base64
         import io
         from PIL import Image
@@ -114,19 +115,21 @@ class Sys2Client:
         buffer = io.BytesIO()
         pixels = (rgb.permute(1,2,0)*255).round().byte().numpy()
         Image.fromarray(pixels, mode="RGB").save(buffer, format="PNG")
-        result = self.call("/encode", {"image": base64.b64encode(buffer.getvalue()).decode()})
+        result = self.call("/encode", {"image": base64.b64encode(buffer.getvalue()).decode(), "sensor": sensor})
         if type(result.get("frame")) is not int or result["frame"] < 0:
             raise ValueError("invalid encoded frame reference")
         return result["frame"]
 
-    def index(self, videos, anchors, target, *, tactile=False, contact=None, device="cpu"):
+    def index(self, videos, anchors, target, *, sensors=None, tactile=False, contact=None, device="cpu"):
         """Native full images are encoded once; map Sys1 rows without averaging Qwen tokens."""
         h, w = target
         if len(anchors) == 0 or h < 1 or w < 1:
             raise ValueError("empty Sys2 frame or patch grid")
         streams = []
-        for video in videos:
-            streams.append(torch.tensor([self.encode(video[:, t]) for t in anchors], dtype=torch.long))
+        if self.parallel and (sensors is None or len(sensors) != len(videos)):
+            raise ValueError("Expected a training sensor name per stream")
+        for i, video in enumerate(videos):
+            streams.append(torch.tensor([(self.encode(video[:, t], sensors[i]) if self.parallel else self.encode(video[:, t])) for t in anchors], dtype=torch.long))
         ids = torch.stack(streams)[:, :, None, None].expand(-1, -1, h, w)
         patches = torch.arange(h*w).reshape(1,1,h,w).expand_as(ids)
         # Visual WAN layout: frame, row, camera, column. Tactile: sensor, frame, row, column.
@@ -139,14 +142,18 @@ class Sys2Client:
                       observation_flag=torch.ones(n, dtype=torch.bool, device=device),
                       duration=torch.ones(n, device=device), task_relevance=torch.zeros(n, device=device),
                       dino=torch.empty(n, 0, device=device), neoforce=torch.empty(n,0,device=device))
-        if tactile:
+        if tactile and (contact is not None or not self.parallel):
             result["contact_present"] = binary_contact(contact, n, device)
         return result
 
     def score(self, candidates, current_time):
-        validate_candidates(candidates)
+        validate_candidates(candidates, require_contact=not self.parallel)
         output = self.call("/score", dict(task=self.task, current_time=current_time,
                                           candidates=candidates))
+        if self.parallel:
+            if set(output) != {c["id"] for c in candidates} or any(type(v) not in (int, float) or not math.isfinite(v) for v in output.values()):
+                raise ValueError("Expected a finite parallel scorer logit for every candidate")
+            return output
         return validate_scores(output, candidates)
 
     def __call__(self, data, rows, next_uid):
@@ -166,7 +173,7 @@ class Sys2Client:
                             frame=int(source["sys2_frame"][i]),
                             patch=int(source["sys2_patch"][i]),
                             grid=[int(source["sys2_height"][i]), int(source["sys2_width"][i])])
-                if kind == 2:
+                if kind == 2 and not self.parallel:
                     item["contact"] = bool(source["contact_present"][i])
                 candidates.append(item)
         if not candidates:

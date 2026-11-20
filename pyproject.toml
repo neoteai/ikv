@@ -3,9 +3,9 @@ requires = ["setuptools>=62.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "n0-twam"
+name = "ikv"
 version = "0.1.0"
-description = "N0-TWAM: a Vision-Tactile-Action model with an inference server and post-training toolkit"
+description = "Indexed KV memory for vision-tactile-action models"
 authors = [
     { name = "NeoteAI Team" }
 ]
@@ -27,7 +27,7 @@ dependencies = [
     "einops",
     "opencv-python",
     "pandas",
-    "pyarrow",
+    "pyarrow>=20,<22",
     "websockets",
     "msgpack",
     "tqdm",
@@ -43,7 +43,12 @@ dependencies = [
 # in PEP-517 isolation before torch exists — install it manually afterwards:
 #   pip install flash-attn --no-build-isolation
 
+[project.scripts]
+ikv-task = "n0_twam.task_pipeline.cli:main"
+ikv-neosim = "evaluations.neosim_mem.run:main"
+
 [project.optional-dependencies]
+scorer = ["av", "transformers==5.3.0"]
 dev = [
     "pytest",
     "black",
@@ -55,11 +60,21 @@ dev = [
 # Post-training also needs `lerobot` (dataset format); see requirements.txt.
 
 [project.urls]
-homepage = "https://github.com/neoteai/N0-TWAM"
-repository = "https://github.com/neoteai/N0-TWAM"
+homepage = "https://github.com/genalyu/ikv"
+repository = "https://github.com/genalyu/ikv"
 
 [tool.setuptools.packages.find]
-include = ["n0_twam*", "ikv_runtime*"]
+namespaces = false
+include = ["script", "n0_twam*", "ikv_runtime*", "training", "training.*",
+           "evaluations", "evaluations.neosim_mem", "other_models_ikv", "other_models_ikv.lingbot_va"]
+exclude = ["ikv_runtime.tests*"]
+
+[tool.setuptools.package-data]
+"training.parallel_scorer" = ["rl.example.yaml"]
+"training.memory" = ["prompts/*.txt"]
+"n0_twam.preprocessing" = ["sys2_prompt.txt"]
+"other_models_ikv.lingbot_va" = ["upstream.patch", "README.md"]
+"evaluations.neosim_mem" = ["prompts.json", "simulator/envs/*.py", "simulator/envs/robot/*.py", "simulator/task_config/*.yml"]
 
 [tool.black]
 line-length = 88

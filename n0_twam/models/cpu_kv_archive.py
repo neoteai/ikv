@@ -61,7 +61,47 @@ class CPUKVArchive:
         self.stats["archived_tokens"] += len(slots)
         self.stats["resident_bytes"] += size
         self.stats["d2h_bytes"] += size
-        self._spill()
+        if self.config.archive_overflow == "ranked":
+            self._evict_history(policy.sys2_scorer.last_scores)
+        else:
+            self._spill()
+
+    def _evict_history(self, scores):
+        excess = self.stats["resident_bytes"] - self.config.archive_max_bytes
+        if excess <= 0:
+            return
+        newest = max(record["metadata"]["world_time_id"].max().item() for record in self.records)
+        candidates = []
+        for idx, record in enumerate(self.records):
+            meta = record["metadata"]
+            size = record["size"] // len(meta["token_uid"])
+            for row, (uid, time) in enumerate(zip(meta["token_uid"].tolist(), meta["world_time_id"].tolist())):
+                if time < newest:
+                    candidates.append((scores[str(uid)], time, uid, idx, row, size))
+        removed = {}
+        for _, _, _, idx, row, size in sorted(candidates):
+            removed.setdefault(idx, []).append(row)
+            excess -= size
+            if excess <= 0:
+                break
+        if excess > 0:
+            raise MemoryError("Archive capacity must accommodate the current observation")
+        retained = []
+        for idx, record in enumerate(self.records):
+            if idx not in removed:
+                retained.append(record)
+                continue
+            keep = torch.ones(len(record["metadata"]["token_uid"]), dtype=torch.bool)
+            keep[removed[idx]] = False
+            if keep.any():
+                kv = {layer: tuple(t[:, keep] for t in pair) for layer, pair in record["kv"].items()}
+                semantic = record["semantic"]
+                retained.append(dict(kv=kv, size=self._bytes(kv), path=None,
+                                     semantic=None if semantic is None else {k: v[keep] for k, v in semantic.items()},
+                                     metadata={k: v[keep] for k, v in record["metadata"].items()}))
+        self.records = retained
+        self.stats["resident_bytes"] = sum(record["size"] for record in retained)
+        self.stats["archived_tokens"] = sum(len(record["metadata"]["token_uid"]) for record in retained)
 
     def _spill(self):
         if self.stats["resident_bytes"] <= self.config.archive_max_bytes:
@@ -98,7 +138,7 @@ class CPUKVArchive:
 
     def select(self, policy, rows):
         if not self.records:
-            if policy.config.score_backend == "qwen_sys2":
+            if policy.config.score_backend in ("parallel", "qwen_sys2"):
                 empty = {name: value[:0].cpu() for name,value in policy.data.items()}
                 policy.sys2_scorer(empty, rows, policy.next_uid)
             return None, torch.empty(0, dtype=torch.long)
@@ -113,7 +153,7 @@ class CPUKVArchive:
             setattr(scorer, history_name, history)
         scorer.tactile_scorer = None
         anchor, reference = policy.anchor_for(rows)
-        if policy.config.score_backend == "qwen_sys2":
+        if policy.config.score_backend in ("parallel", "qwen_sys2"):
             scores = policy.sys2_scorer(data, rows, policy.next_uid).float()
             if scores.shape != data["kind"].shape or not torch.isfinite(scores).all():
                 raise ValueError("Sys2 archive score shape or values invalid")
@@ -149,7 +189,7 @@ class CPUKVArchive:
         free_mask[removed] = True
         target = free_mask.nonzero().flatten()[:len(missing)]
         changed = torch.unique(torch.cat((removed, target)))
-        if policy.config.score_backend == "qwen_sys2":
+        if policy.config.score_backend in ("parallel", "qwen_sys2"):
             lookup = {int(uid): float(score) for uid, score in zip(data["token_uid"], data["sys2_score"])}
             sensory_keep = keep[policy.data["kind"][keep] != 1]
             policy.data["sys2_score"][sensory_keep] = torch.tensor(

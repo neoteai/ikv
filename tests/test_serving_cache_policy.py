@@ -27,3 +27,22 @@ def test_invalid_serving_policy_fails_loudly():
     result=config("typo")
     assert result.returncode!=0
     assert "IKV_CACHE_POLICY must be global or fifo" in result.stderr
+
+
+def test_server_loads_task_overrides_before_initializing_model(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from easydict import EasyDict
+    from server_test_helpers import TWAMServer
+
+    namespace = TWAMServer.__init__.__globals__
+    monkeypatch.setitem(namespace, "TWAM_CONFIGS", {"task": EasyDict(port=3000, infer_mode="i2va")})
+    received = {}
+    def build(config):
+        received.update(config)
+        return SimpleNamespace(generate=lambda: None)
+    monkeypatch.setitem(namespace, "TWAM_Server", build)
+    monkeypatch.setitem(namespace, "init_distributed", lambda *args: None)
+    overrides = tmp_path / "task.json"
+    overrides.write_text(json.dumps({"prompt": "Insert the USB connector"}))
+    namespace["run"](SimpleNamespace(config_name="task", task_overrides=overrides, port=None, save_root=None))
+    assert received["prompt"] == "Insert the USB connector"

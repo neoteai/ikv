@@ -59,7 +59,7 @@ class ObservedPrefix:
             xy=xy.repeat(n*3,1),modalities=torch.zeros(n*192,dtype=torch.long),
             sensors=torch.arange(3).repeat_interleave(64).repeat(n),query_time=float(times[-1]),
             ids=list(range(n*192)),encoder_revision=self.scorer.info["encoder_revision"])
-        scores=self.scorer.score(packet,{0:0,1:0})["scores"]
+        scores=self.scorer.logits(packet).cpu()
         scores=scorer_to_native(scores.reshape(n,3,8,8)).flatten()
         self.last_scores=(n,scores)
         return scores

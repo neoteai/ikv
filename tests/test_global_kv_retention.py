@@ -34,101 +34,63 @@ def append(policy, mask, incoming):
 
 
 def assert_snapshot_equal(a, b):
-    assert a[:3] == b[:3]
-    torch.testing.assert_close(a[3], b[3], rtol=0, atol=0)
-    for name in a[4]:
-        torch.testing.assert_close(a[4][name], b[4][name], rtol=0, atol=0)
+    torch.testing.assert_close(a, b, rtol=0, atol=0)
 
 
-def test_global_topk_across_experts_and_random_exact_deficit():
-    policy = GlobalKVRetention(10, 'cpu', RetentionConfig(
-        top_k=3, contact_weight=0, visual_weight=0, time_weight=0,
-        query_weight=1, repetition_weight=0, seed=19))
+def test_sensory_eviction_preserves_other_modalities_and_plan_is_pure():
+    from n0_twam.models.multimodal_kv_retention import MultimodalKVRetention
+    config = RetentionConfig(video_capacity=4, action_capacity=3, tactile_capacity=3)
+    policy = MultimodalKVRetention(10, "cpu", config)
     mask = torch.zeros(10, dtype=torch.bool)
     incoming = rows(range(10))
-    incoming['kind'] = torch.tensor([0, 1, 2, 0, 1, 2, 0, 1, 2, 0])
+    incoming["kind"] = torch.tensor([0, 1, 2, 0, 1, 2, 0, 1, 2, 0])
     append(policy, mask, incoming)
-    policy.data['query_mass'][:] = torch.arange(10.)
-    policy.data['query_exposure'][:] = 1
-    newer = rows([20, 21, 22, 23], observed=False)
+    newer = rows([20, 21], observed=False)
     before = policy.snapshot()
-    slots, victims = policy.plan(mask, 4, newer)
-    assert len(victims) == 4
-    assert set(victims.tolist()).isdisjoint({7, 8, 9})
-    # No RNG/state mutation at planning time; failed/temporary calls repeat.
-    assert torch.equal(victims, policy.plan(mask, 4, newer)[1])
+    slots, victims = policy.plan(mask, 2, newer)
+    assert victims.tolist() == [0, 3]
+    assert torch.equal(victims, policy.plan(mask, 2, newer)[1])
     assert_snapshot_equal(before, policy.snapshot())
     append(policy, mask, newer)
-    assert mask.sum() == 10
-    assert policy.data['token_uid'][7:10].tolist() == [7, 8, 9]
     assert policy.t0 == 9
+    assert mask.sum() == 10
 
 
-def test_t0_is_latest_real_video_and_time_is_two_sided():
-    policy = GlobalKVRetention(8, 'cpu', RetentionConfig(time_scale=2))
-    mask = torch.zeros(8, dtype=torch.bool)
+def test_predictions_do_not_advance_observation_clock():
+    policy = video_policy()
+    mask = torch.zeros(policy.capacity, dtype=torch.bool)
     append(policy, mask, rows([10]))
     slots, _ = append(policy, mask, rows([8, 12], observed=False))
-    time = policy.components(slots)['time']
-    torch.testing.assert_close(time, torch.full((2,), torch.exp(torch.tensor(-1.))))
-    append(policy, mask, rows([20.5], kind=1, observed=True))
     assert policy.t0 == 10
-    append(policy, mask, rows([9], observed=True))
-    assert policy.t0 == 10
-    append(policy, mask, rows([11], observed=True))
+    torch.testing.assert_close(policy.scores(slots), torch.tensor([torch.exp(torch.tensor(-2/8)), 1.]))
+    append(policy, mask, rows([11]))
     assert policy.t0 == 11
 
 
-def test_zero_sentinel_and_contact_interval_not_layer_or_step_count():
-    policy = GlobalKVRetention(6, 'cpu')
-    mask = torch.zeros(6, dtype=torch.bool)
+def test_contact_duration_is_independent_of_planning_calls():
+    policy = video_policy()
+    mask = torch.zeros(policy.capacity, dtype=torch.bool)
     incoming = rows([0, 1, 2], neo=torch.tensor([[0., 0.], [1., -1.], [0., .01]]),
                     duration=[3., 2., .5], dino=torch.zeros(3, 2))
     slots, _ = append(policy, mask, incoming)
-    assert policy.data['contact_duration'][slots].tolist() == [0, 2, .5]
-    assert policy.data['contact_time'][slots].tolist() == [-torch.inf, 1, 2]
-    assert policy.components(slots)['visual'].eq(0).all()
-    assert 'visual_valid' not in policy.data and 'tactile_valid' not in policy.data
-    snapshot = policy.snapshot()
+    assert policy.data["contact_duration"][slots].tolist() == [0, 2, .5]
+    assert policy.data["contact_time"][slots].tolist() == [-torch.inf, 1, 2]
+    before = policy.snapshot()
     for _ in range(10):
         policy.plan(mask, 3, incoming)
-    assert_snapshot_equal(snapshot, policy.snapshot())
+    assert_snapshot_equal(before, policy.snapshot())
 
 
-def test_visual_relevance_and_action_redundancy_with_zero_action():
-    policy = GlobalKVRetention(8, 'cpu')
-    mask = torch.zeros(8, dtype=torch.bool)
-    slots, _ = append(policy, mask, rows([0, 0], dino=torch.tensor([[1., 0.], [0., 1.]])))
-    append(policy, mask, rows([1], dino=torch.tensor([[1., 0.]])))
-    assert policy.components(slots)['visual'].tolist() == [1, 0]
-    action_slots, _ = append(policy, mask, rows(
-        [1, 2, 3], kind=1, actions=torch.tensor([[[[[0.], [0.], [1.]]]]])))
-    assert policy.data['action_repetition'][action_slots].tolist() == pytest.approx([0, 1, 0], abs=1e-6)
+def test_capacity_guard_reserves_current_input():
+    policy = video_policy()
+    mask = torch.zeros(policy.capacity, dtype=torch.bool)
+    append(policy, mask, rows(range(4)))
+    assert len(policy.plan(mask, 4, rows(range(4, 8)))[1]) == 4
+    with pytest.raises(ValueError, match="exceeds"):
+        policy.plan(mask, 5, rows(range(5)))
 
 
-def test_query_usage_tracks_attention_not_just_key_presence():
-    policy = GlobalKVRetention(2, 'cpu', RetentionConfig(query_samples=2))
-    q = torch.tensor([[[[5., 0.]], [[5., 0.]]]])
-    k = torch.tensor([[[[5., 0.]], [[-5., 0.]]]])
-    measurement = policy.measure_usage(q, k, torch.arange(2))
-    policy.add_usage([measurement, measurement])  # two layers count once
-    assert policy.data['query_exposure'].tolist() == [2, 2]
-    assert policy.data['query_mass'][0] > 1.99
-    assert policy.data['query_mass'][1] < .01
-    before = policy.components(torch.arange(2))['query']
-    policy.add_usage([measurement])
-    torch.testing.assert_close(policy.components(torch.arange(2))['query'], before)
-
-
-def test_capacity_guard_and_topk_reserves_current_input():
-    policy = GlobalKVRetention(3, 'cpu', RetentionConfig(top_k=100))
-    mask = torch.ones(3, dtype=torch.bool)
-    assert len(policy.plan(mask, 3, rows([1, 2, 3]))[1]) == 3
-    with pytest.raises(ValueError, match='exceeds'):
-        policy.plan(mask, 4, rows([1, 2, 3, 4]))
-
-
-def tiny_model(global_policy=True):
+def tiny_model(global_policy=True, reference=(1., 0.)):
     model = WanMoTTransformer3DModel(
         patch_size=(1, 2, 2), num_attention_heads=1, attention_head_dim=4,
         in_channels=2, out_channels=2, action_dim=3, text_dim=8, freq_dim=4,
@@ -139,7 +101,8 @@ def tiny_model(global_policy=True):
         attention.attn_caches['test']['k'].zero_()
         attention.attn_caches['test']['v'].zero_()
     if global_policy:
-        model.configure_global_retention('test', top_k=3, seed=17)
+        model.configure_global_retention('test', video_capacity=8, action_capacity=8,
+                                         tactile_capacity=8, persistence_weight=0., task_reference_dino=reference)
     return model
 
 
@@ -169,7 +132,7 @@ def assert_cache_equal(a, b):
 
 @torch.no_grad()
 def test_dense_index_does_not_change_embeddings_kv_or_output_without_eviction():
-    indexed = tiny_model()
+    indexed = tiny_model(reference=(1., 0., 0., 0., 0.))
     baseline = tiny_model(False)
     baseline.load_state_dict(indexed.state_dict(), strict=True)
     data = model_input()
@@ -192,7 +155,7 @@ def test_all_experts_share_one_plan_and_temporary_forward_is_inert():
     for time, action in [(0, False), (1, True), (2, False), (3, False)]:
         model(model_input(time, action), update_cache=2, cache_name='test', action_mode=action)
     caches = cache_snapshot(model)
-    assert caches[0]['mask'].sum() == 24
+    assert caches[0]['mask'].sum() == 18  # 8 visual + 8 tactile + 2 action
     for other in caches[1:]:
         assert torch.equal(caches[0]['mask'], other['mask'])
         assert torch.equal(caches[0]['id'], other['id'])
@@ -289,17 +252,23 @@ def test_output_dino_labels_existing_video_kv_without_touching_real_seed_or_cloc
     caches = cache_snapshot(model)
     assert model.annotate_video_dino('test', handle, torch.ones(4, 2) * 3) == 3
     assert_cache_equal(caches, cache_snapshot(model))
-    assert policy.t0 == 5 and policy.next_uid == before[1] and policy.revision == before[2]
-    torch.testing.assert_close(policy.reference_dino, before[3])
+    assert policy.t0 == 5 and policy.next_uid == before[0][1] and policy.revision == before[0][2]
+    torch.testing.assert_close(policy.reference_dino, before[0][3])
     assert policy.data['dino'][handle['slots']].tolist() == [[1, 2], [3, 3], [3, 3], [3, 3]]
     for name in policy.data:
         if name != 'dino':
-            torch.testing.assert_close(policy.data[name], before[4][name])
+            torch.testing.assert_close(policy.data[name], before[0][4][name])
+
+
+def video_policy():
+    from n0_twam.models.multimodal_kv_retention import MultimodalKVRetention
+    config = RetentionConfig(video_capacity=4, action_capacity=1, tactile_capacity=0)
+    return MultimodalKVRetention(5, "cpu", config)
 
 
 def test_backfill_rejects_stale_and_reset_handles_without_mutation():
-    policy = GlobalKVRetention(4, 'cpu', RetentionConfig(top_k=0))
-    mask = torch.zeros(4, dtype=torch.bool)
+    policy = video_policy()
+    mask = torch.zeros(policy.capacity, dtype=torch.bool)
     append(policy, mask, rows([0, 1, 2, 3], observed=False))
     handle = policy.video_handle(mask, 0)
     append(policy, mask, rows([4, 5, 6, 7], observed=False))
@@ -308,7 +277,7 @@ def test_backfill_rejects_stale_and_reset_handles_without_mutation():
         policy.annotate_video_dino(mask, handle, torch.ones(4, 2))
     assert_snapshot_equal(before, policy.snapshot())
     with pytest.raises(ValueError, match='generation'):
-        GlobalKVRetention(4, 'cpu').annotate_video_dino(mask, handle, torch.ones(4, 2))
+        video_policy().annotate_video_dino(mask, handle, torch.ones(4, 2))
     new_handle = policy.video_handle(mask, 4)
     # Eviction scatters physical slots, but handle order follows input UID.
     assert new_handle['world_time_id'].tolist() == [4, 5, 6, 7]
@@ -335,8 +304,8 @@ def test_backfill_is_rolled_back_with_later_action_failure():
 
 @pytest.mark.parametrize('features', [torch.ones(3, 2), torch.full((4, 2), torch.nan), torch.ones(4, 3)])
 def test_backfill_validates_entire_packet_before_mutation(features):
-    policy = GlobalKVRetention(4, 'cpu')
-    mask = torch.zeros(4, dtype=torch.bool)
+    policy = video_policy()
+    mask = torch.zeros(policy.capacity, dtype=torch.bool)
     append(policy, mask, rows([0, 1, 2, 3], observed=False, dino=torch.ones(4, 2)))
     before = policy.snapshot()
     with pytest.raises(ValueError):

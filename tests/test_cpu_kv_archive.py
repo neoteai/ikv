@@ -171,3 +171,24 @@ def test_caught_forward_failure_restores_recall_inside_outer_transaction():
         assert_cache_equal(before, cache_snapshot(m))
         assert p.archive.stats == stats
     assert_cache_equal(before, cache_snapshot(m))
+
+
+def test_ranked_overflow_keeps_current_and_slices_paired_kv():
+    from types import SimpleNamespace
+    from n0_twam.models.cpu_kv_archive import CPUKVArchive
+
+    archive = CPUKVArchive(SimpleNamespace(archive_max_bytes=24))
+    keys = torch.arange(5, dtype=torch.float32)[None, :, None]
+    archive.records = [dict(metadata=dict(token_uid=torch.arange(5), world_time_id=torch.tensor([0, 0, 1, 2, 2])),
+                            kv={0: (keys, keys + 10)}, semantic={"x": torch.arange(5)},
+                            path=None, size=40)]
+    archive.stats.update(resident_bytes=40, archived_tokens=5)
+    before = archive.snapshot()
+    archive._evict_history(dict(zip(map(str, range(5)), [8., 2., 5., -1., -1.])))
+    record, = archive.records
+    assert record["metadata"]["token_uid"].tolist() == [0, 3, 4]
+    assert record["semantic"]["x"].tolist() == [0, 3, 4]
+    assert record["kv"][0][1].flatten().tolist() == [10, 13, 14]
+    assert archive.stats["resident_bytes"] == 24
+    archive.restore(before)
+    assert archive.records[0]["metadata"]["token_uid"].tolist() == list(range(5))

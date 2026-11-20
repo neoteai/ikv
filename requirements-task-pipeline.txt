@@ -1,7 +1,7 @@
 # Install in the existing N0-TWAM environment; do not upgrade torch/diffusers.
 numpy
 pandas
-pyarrow
+pyarrow>=20,<22
 av
 h5py
 matplotlib

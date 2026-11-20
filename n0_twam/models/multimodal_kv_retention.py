@@ -4,7 +4,7 @@ from array import array
 import torch
 import torch.nn.functional as F
 from .global_kv_retention import GlobalKVRetention, _max_cosine
-from .heuristic_score import heuristic_scores
+from .heuristic_score import heuristic_scores, task_cosine
 
 
 class ContentHistory:
@@ -169,9 +169,9 @@ class MultimodalKVRetention(GlobalKVRetention):
         self._managed_once = False
         self.tactile_scorer = None
         self.sys2_scorer = None
-        if config.score_backend == "qwen_sys2":
+        if config.score_backend in ("parallel", "qwen_sys2"):
             from n0_twam.preprocessing.sys2 import Sys2Client
-            self.sys2_scorer = Sys2Client(config.sys2_endpoint, config.sys2_task, config.sys2_timeout)
+            self.sys2_scorer = Sys2Client(config.sys2_endpoint, config.sys2_task, config.sys2_timeout, parallel=config.score_backend == "parallel")
             self.data["sys2_score"] = torch.full((capacity,), -1., device=self.device)
             for name in ("sys2_frame", "sys2_patch", "sys2_height", "sys2_width"):
                 self.data[name] = torch.full((capacity,), -1, dtype=torch.long, device=self.device)
@@ -273,15 +273,19 @@ class MultimodalKVRetention(GlobalKVRetention):
         kind = d["kind"][slots]
         video, touch = kind == 0, kind == 2
         novelty = torch.zeros_like(times)
+        similarity = torch.zeros_like(times)
         for selected, history, features in (
                 (video, self.history, d["dino"]),
                 (touch, self.tactile_history, d["neoforce"])):
             real = selected & d["observation_flag"][slots]
             if real.any():
                 novelty[real] = history.class_recency(features[slots[real]], times[real])
+                matched = real & (novelty > 0)
+                if matched.any():
+                    similarity[matched] = task_cosine(features[slots[matched]], self.config.task_reference_dino)
         weights = (1., 1., 1.) if self.training_weights is None else self.training_weights
         return heuristic_scores(times, anchor, video, d["contact_duration"][slots],
-                                novelty, weights=weights)
+                                novelty, weights=weights, task_similarity=similarity)
 
     @torch.no_grad()
     def scores(self, slots, **kwargs):
@@ -291,7 +295,7 @@ class MultimodalKVRetention(GlobalKVRetention):
             if sensory.any():
                 result[sensory] = self.scores(slots[sensory], **kwargs)
             return result  # action has no importance score
-        if self.config.score_backend == "qwen_sys2":
+        if self.config.score_backend in ("parallel", "qwen_sys2"):
             return self.data["sys2_score"][slots]
         return self.heuristic_scores(slots, **kwargs)
 
@@ -353,7 +357,7 @@ class MultimodalKVRetention(GlobalKVRetention):
 
     @torch.no_grad()
     def commit(self, slots, rows, old_mask):
-        if self.config.score_backend == "qwen_sys2":
+        if self.config.score_backend in ("parallel", "qwen_sys2"):
             scored = getattr(self.sys2_scorer, "last_scores", {})
             self.data["sys2_score"][slots] = torch.tensor(
                 [scored.get(str(self.next_uid+i), -1) for i in range(len(slots))],

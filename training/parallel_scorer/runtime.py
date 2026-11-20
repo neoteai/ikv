@@ -43,12 +43,17 @@ class RuntimeScorer:
         self.model,self.info=load_scorer(checkpoint,device);self.model.eval();self.device=device
         if str(device).startswith("cuda"):self.model.to(torch.bfloat16)
     @torch.inference_mode()
-    def score(self,packet,budgets,eligible=None,protected=None,kv_candidate_ids=None,kv_modalities=None):
+    def logits(self,packet):
         validate_packet(packet)
         if packet["encoder_revision"]!=self.info["encoder_revision"]:raise ValueError("Encoder/checkpoint mismatch")
         with torch.autocast(device_type="cuda",dtype=torch.bfloat16,enabled=self.device.startswith("cuda")):
-            scores=self.model(**arguments(packet,self.device)).float()
+            return self.model(**arguments(packet,self.device)).float()
+
+    @torch.inference_mode()
+    def score(self,packet,budgets,eligible=None,protected=None,kv_candidate_ids=None,kv_modalities=None):
+        scores=self.logits(packet)
         ids=packet["ids"];mods=packet["modalities"].to(self.device)
+        current=packet["times"].to(self.device)==packet["query_time"]
         # Explicit map may have multiple native KV slots per scoring region.
         # Budget is applied AFTER mapping, in native KV slots, not image regions.
         if kv_candidate_ids is not None:
@@ -56,9 +61,13 @@ class RuntimeScorer:
             if any(i not in lookup for i in kv_candidate_ids):raise ValueError("Unmapped native KV")
             index=torch.tensor([lookup[i] for i in kv_candidate_ids],device=self.device)
             scores=scores[index];mods=mods[index];ids=list(kv_candidate_ids)
+            current=current[index]
             if kv_modalities is not None and not torch.equal(mods.cpu(),torch.as_tensor(kv_modalities)):
                 raise ValueError("Native/scorer modality mismatch")
         move=lambda v:None if v is None else torch.as_tensor(v,device=self.device)
-        selected=select_indices(scores,mods,budgets,move(eligible),move(protected))
+        protected_mask=move(protected)
+        if protected_mask is not None and protected_mask.shape!=current.shape:
+            raise ValueError("Mask shape mismatch")
+        selected=select_indices(scores,mods,budgets,move(eligible),current if protected_mask is None else current|protected_mask.bool())
         return dict(scores=scores.cpu(),selected_indices=selected.cpu(),
                     selected_candidate_ids=[ids[k] for k in selected.tolist()])

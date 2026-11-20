@@ -85,6 +85,23 @@ def training_metadata(grid, layout, splits, latent, action, version=2):
             rows['contact_present'][visual] = frame_duration[batch, frame] > 0
     return rows
 
+def _observe_new_frames(policy, memory, incoming, batch):
+    dense = memory.get("dense_dino_features")
+    if dense is None or not dense.shape[-1]:
+        if policy.config.persistence_weight or policy.config.class_recency_weight:
+            raise ValueError("Content scores require full-grid dense DINO features")
+        return
+    real_times = incoming["world_time_id"][(incoming["kind"] != 1) & incoming["observation_flag"]]
+    if not len(real_times):
+        return
+    start = 0 if policy.history.clock is None else int(policy.history.clock) + 1
+    stop = min(int(real_times.max()) + 1, dense.shape[1])
+    if start < stop:
+        features = dense[batch, start:stop]
+        times = torch.arange(start, stop, device=dense.device).repeat_interleave(features.shape[1]).float()
+        policy.observe_dense(features.flatten(0, 1), times, torch.ones_like(times))
+
+
 def run_ikv_training(mot, hidden, text, timestep, temb, rope, memory):
     """Execute the original clean/noisy causal phases with bounded condition KV.
 
@@ -188,20 +205,7 @@ def run_ikv_training(mot, hidden, text, timestep, temb, rope, memory):
                                 for (_k, _v, q), kv in zip(current, past) if q.shape[1]]
                 policy.add_usage(measurements)
                 if retention.version == 2:
-                    dense = memory.get("dense_dino_features")
-                    if (dense is None or not dense.shape[-1]) and (
-                            retention.persistence_weight or retention.class_recency_weight):
-                        raise ValueError("v2 content scores require full-grid dense_dino_features")
-                    if dense is not None:
-                        # Update only after this phase has evaluated. No future
-                        # observation can affect its simultaneous noisy branch.
-                        real_times = incoming["world_time_id"][incoming["kind"] != 1]
-                        if len(real_times):
-                            last = int(real_times.max())
-                            frame_ids = torch.arange(min(last + 1, dense.shape[1]), device=hidden.device)
-                            features = dense[batch, frame_ids]
-                            times = frame_ids[:, None].expand(features.shape[:2]).flatten().float()
-                            policy.observe_dense(features.flatten(0, 1), times, torch.ones_like(times))
+                    _observe_new_frames(policy, memory, incoming, batch)
             slots = combined_slots
     result = torch.zeros_like(hidden)
     result = result.index_copy(1, torch.cat(addresses), torch.cat(outputs, dim=1))
@@ -376,24 +380,7 @@ def build_ikv_support_plan(memory, device, *, return_groups=False):
         policy.commit(new_slots, incoming, old_mask)
         slot_to_token[new_slots] = source
         if retention.version == 2:
-            dense = memory.get("dense_dino_features")
-            if (dense is None or not dense.shape[-1]) and (
-                    retention.persistence_weight or retention.class_recency_weight):
-                raise ValueError("v2 content scores require full-grid dense DINO")
-            if dense is not None:
-                real_times = incoming["world_time_id"][incoming["kind"] != 1]
-                if len(real_times):
-                    last = int(real_times.max())
-                    # History already committed earlier dense frames. Replaying the
-                    # growing prefix only scans duplicates and synchronizes on every
-                    # old timestamp; retain the exact chronological new observations.
-                    first = 0 if policy.history.clock is None else int(policy.history.clock) + 1
-                    stop = min(last + 1, dense.shape[1])
-                    if first < stop:
-                        frame_ids = torch.arange(first, stop, device=device)
-                        features = dense[0, frame_ids]
-                        times = frame_ids[:, None].expand(features.shape[:2]).flatten().float()
-                        policy.observe_dense(features.flatten(0, 1), times, torch.ones_like(times))
+            _observe_new_frames(policy, memory, incoming, 0)
         slots = torch.cat((kept_slots, new_slots))
     if history_key is not None and retention.version == 2 and os.getenv("IKV_HISTORY_CACHE_DEBUG") == "1":
         print(f"IKV_HISTORY_CACHE key={history_key} hits={policy.history.cache_hits} "
