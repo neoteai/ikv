@@ -22,7 +22,7 @@ from XPolicyLab.utils.process_data import (
 )
 
 _POLICY_DIR = Path(__file__).resolve().parent
-_UPSTREAM_ROOT = _POLICY_DIR.parent / "opendm"
+_UPSTREAM_ROOT = Path(os.environ.get("OPENDM_ROOT", _POLICY_DIR / "opendm")).expanduser().resolve()
 _CHECKPOINTS_DIR = _POLICY_DIR / "checkpoints"
 _MODEL_MARKERS = ("config.json", "adapter_config.json")
 _DEFAULT_ROBOT_TYPE = "Dual ARX5"
