@@ -369,6 +369,17 @@ Memory-only experiments must preserve episode splits and report per-task Top-k a
 early-evidence retention, not interpret teacher agreement as closed-loop success.
 
 
+## Reward calibration
+
+The example GRPO recipe runs 650 optimizer updates. Before the first update,
+the frozen Stage 1 executor evaluates FIFO selections on a task-stratified
+subset of the training manifest. Current observations remain visible. The
+runner averages each channel loss over queries and flow-time/noise draws,
+floors the result at `1e-6`, and saves the three fixed scales and sampled
+query IDs in `calibration.json`. Each normalized channel contributes one third
+of the reward. The example uses 16 queries per task and four draws per query;
+adjust these counts to the size of the training corpus.
+
 ## Sensitivity-weighted RL
 The four candidate rewards share target/noise/budgets. Query sensitivity is
 their population standard deviation (equivalently that of normalized FM loss).
