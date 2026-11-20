@@ -46,3 +46,24 @@ is applied to the measured cold seed and subsequent actions. Tensor losses now
 average over the actual active channels. The effective bounds and active
 channel layout are part of the checkpoint resume contract. Use a new run
 when either differs; compare task space metrics separately from normalized MSE.
+
+## Stage 3 executor adaptation
+
+Start with the Stage 1 checkpoint directory containing `transformer/` and the
+trained Stage 2b scorer. Reuse the training manifest prepared for GRPO. Each
+record identifies the expert batch, scorer features, observed frames and their
+native visual and tactile KV addresses. The scorer ranks historical candidates
+within each modality. Current observations are retained and action history uses FIFO.
+
+```bash
+torchrun --standalone --nproc-per-node=1 -m training.executor_guided \
+  --task-config "$TASK_CONFIG" --stage1-checkpoint "$STAGE1_CHECKPOINT" \
+  --scorer "$STAGE2_SCORER" --manifest "$TRAIN_MANIFEST" \
+  --budgets "$VIDEO_SLOTS" "$ACTION_SLOTS" "$TACTILE_SLOTS" \
+  --steps 2000 --save-every 100 --output runs/stage3
+```
+
+Set the three budgets in native KV slots for the task's camera and tactile
+layout. The example runs 2,000 optimizer updates. Each checkpoint contains
+the adapted transformer and records the scorer digest and budgets in
+`train_meta.json`. Use the same scorer and budgets for inference.

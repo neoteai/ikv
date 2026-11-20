@@ -184,3 +184,40 @@ def test_stage3_checkpoint_accepts_online_backend_with_training_budgets(tmp_path
     live.update(video_capacity=7, tactile_capacity=5)
     with pytest.raises(RuntimeError, match="video_capacity"):
         server._check_train_serve_consistency()
+
+
+def test_stage3_step_updates_executor_with_frozen_scorer():
+    from test_global_kv_retention import tiny_model
+    from test_ikv_training import training_input, original_loss
+    from training.executor_guided import guided_loss
+    from training.parallel_scorer.model import ParallelScorer, ScorerConfig
+
+    data = training_input()
+    budgets = [5, 4, 5]
+    data["ikv_training"] = dict(capacity=sum(budgets), execution="masked",
+        sample_capacity=False, retention=dict(version=2, video_capacity=5,
+        action_capacity=4, tactile_capacity=5, persistence_weight=0.,
+        query_weight=0., action_query_weight=0., tactile_query_weight=0.))
+    executor = tiny_model(False).to(torch.bfloat16).train()
+    trainer = original_loss()
+    trainer.device = torch.device("cpu")
+    scorer = ParallelScorer(ScorerConfig(vision_dim=8, text_dim=8, width=32,
+                                         layers=1, heads=1)).eval().requires_grad_(False)
+    packet = dict(features=torch.randn(16, 8), text=torch.randn(2, 8),
+                  times=torch.arange(2).float().repeat_interleave(4).repeat(2),
+                  modalities=torch.arange(2).repeat_interleave(8),
+                  sensors=torch.arange(2).repeat_interleave(8),
+                  xy=torch.rand(16, 2), query_time=1.)
+    record = dict(target_raw_frame=2, query_frame=1, alignment_provenance=True,
+                  video_candidate_map=list(range(8)) + [-1]*4,
+                  tactile_candidate_map=list(range(8, 16)) + [-1]*4)
+    before = {name: param.detach().clone() for name, param in executor.named_parameters()}
+    frozen = {name: param.detach().clone() for name, param in scorer.named_parameters()}
+    optimizer = torch.optim.SGD(executor.parameters(), lr=0.1)
+    losses = guided_loss(trainer, executor, scorer, packet, record, data, budgets)
+    losses["total_loss"].backward()
+    optimizer.step()
+    assert torch.isfinite(losses["total_loss"])
+    assert any(not torch.equal(param, before[name]) for name, param in executor.named_parameters())
+    assert all(param.grad is None and torch.equal(param, frozen[name])
+               for name, param in scorer.named_parameters())

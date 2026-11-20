@@ -108,6 +108,9 @@ def main():
     config.kv_retention = dict(config.kv_retention, video_capacity=args.budgets[0],
                                action_capacity=args.budgets[1], tactile_capacity=args.budgets[2])
     config.ikv_train_capacity = sum(args.budgets)
+    config.ikv_train_sample_capacity = False
+    config.ikv_train_execution = "masked"
+    config.ikv_train_compact_attention = False
     config.parallel_scorer_sha256 = hashlib.sha256(args.scorer.read_bytes()).hexdigest()
     if rank == 0:
         args.output.mkdir(parents=True, exist_ok=False)
@@ -115,6 +118,12 @@ def main():
     if torch.distributed.is_initialized():
         torch.distributed.barrier()
     trainer = Trainer(config, build_loaders=False)
+    # Reproducible, independent flow-time and noise draws on each replica.
+    import random
+    import numpy as np
+    random.seed(config.seed + rank)
+    np.random.seed(config.seed + rank)
+    torch.manual_seed(config.seed + rank)
     scorer, info = load_scorer(args.scorer, trainer.device)
     scorer.eval().requires_grad_(False)
     run_updates(trainer, scorer, info["encoder_revision"], records(args.manifest),
