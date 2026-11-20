@@ -44,7 +44,7 @@ def regression_loss(logits,y,mask=None,rank_weight=.1,pairs=4096):
     if not mask.any():raise ValueError("No supervised targets")
     z=logits[mask].float();y=y[mask].float()/100.
     # Each query has equal weight irrespective of prefix length.
-    point=torch.nn.functional.mse_loss(z.sigmoid(),y)
+    point = 0.5 * torch.nn.functional.mse_loss(z.sigmoid(), y)
     a=torch.randint(len(z),(pairs,),device=z.device)
     b=torch.randint(len(z),(pairs,),device=z.device)
     sign=torch.sign(y[a]-y[b]);valid=sign!=0

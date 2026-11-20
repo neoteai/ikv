@@ -126,9 +126,9 @@ def test_sft_regression_matches_paper_for_tied_labels():
     targets = torch.tensor([100., 100., 0.])
     supervised = torch.tensor([True, True, False])
     loss = regression_loss(logits, targets, supervised)
-    torch.testing.assert_close(loss, torch.tensor(.25))
+    torch.testing.assert_close(loss, torch.tensor(.125))
     loss.backward()
-    torch.testing.assert_close(logits.grad, torch.tensor([-.125, -.125, 0.]))
+    torch.testing.assert_close(logits.grad, torch.tensor([-.0625, -.0625, 0.]))
 
 
 def test_fifo_calibration_averages_tasks_and_draws(tmp_path):
