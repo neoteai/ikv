@@ -1,21 +1,18 @@
-# VPP2 and HWM-0 integration patches
+# IKV for VPP2 and HWM-0
 
-These patches target the exact upstream revisions in manifest.json.
-In a clean upstream checkout at that revision, use git apply --check followed
-by git apply with the corresponding patch. Install this IKV core checkout
-(or put it on PYTHONPATH) to supply ikv_runtime.
+Install IKV in the upstream policy environment with `pip install "$IKV_ROOT[scorer]"`, where `IKV_ROOT` is the absolute path to this checkout.
 
-The patches implement window_refresh and incremental_reuse histories.
-Native baseline is history_mode=off. Formula examples use the Stage 1
-heuristic; learned scorer examples keep an independent Qwen encoder.
-HWM formula requires lower_only; learned scoring also supports interactive
-Planner feedback. Changing history modes requires episode reset.
+| Executor | Upstream repository | Revision | Configuration after applying the patch |
+| --- | --- | --- | --- |
+| VPP2 | [video-prediction-policy-2](https://github.com/roboterax/video-prediction-policy-2) | `a103a1e1784d3e45014549a82238894d3ed85959` | `configs/robodojo/ikv_example.yaml` and `docs/ikv.md` |
+| HWM-0 | [XPolicyLab](https://github.com/XPolicyLab/XPolicyLab) | `1ddc01bd90396ef37f8345697caf5b7c0fd882d9` | `policy/HWM_0_preview/deploy.yml` and the adjacent `IKV.md` |
 
-Tests cover transactional archives, tiny native models and scorer contracts.
-These patches do not implement two-host pipeline parallel deployment and
-do not imply full-checkpoint or RoboDojo task-score validation.
-Machine-specific launchers, checkpoints and evaluation artifacts are excluded.
+In the upstream checkout, select the revision above and apply the corresponding patch:
 
-HWM client observations accept already-decoded RGB uint8 arrays without re-encoding or channel swaps; encoded RPC observations keep the existing decoder. Transport regressions cover contiguous/strided RGB and PNG payloads.
+```sh
+git checkout "$REVISION"
+git apply --check "$IKV_ROOT/other_models_ikv/vpp2_hwm/$PATCH"
+git apply "$IKV_ROOT/other_models_ikv/vpp2_hwm/$PATCH"
+```
 
-HWM scorer initialization follows native checkpoint configuration and cadence validation. Constructor regressions execute the real initialization path through this boundary, including formula/learned backends and baseline-off behavior.
+Set `PATCH` to `vpp2.patch` or `hwm0.patch`. Repository URLs, revisions and patch SHA-256 digests are recorded in [manifest.json](manifest.json). Run task evaluations with the official RoboDojo harness.

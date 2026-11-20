@@ -2,11 +2,13 @@
   "vpp2": {
     "base_commit": "a103a1e1784d3e45014549a82238894d3ed85959",
     "patch": "vpp2.patch",
-    "sha256": "c842af038d860cc17e2fcdffbf35b330b5ff51d4eff08e91aa9b496d7baa673c"
+    "sha256": "f9e9b4ee10b832bb89c577fc31c56ba1eae7cc4ded3b5cb20f0099a79487249e",
+    "repository": "https://github.com/roboterax/video-prediction-policy-2.git"
   },
   "hwm0": {
     "base_commit": "1ddc01bd90396ef37f8345697caf5b7c0fd882d9",
     "patch": "hwm0.patch",
-    "sha256": "973fba0a100a7566104cb401d8339586013367e0c8cbe414f78d31ff7290a8e2"
+    "sha256": "7de928c97e4875a65017fd59639c29a0b422781ac77f528589e8c3c1fe223182",
+    "repository": "https://github.com/XPolicyLab/XPolicyLab.git"
   }
 }
