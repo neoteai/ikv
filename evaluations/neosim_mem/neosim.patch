@@ -1,0 +1,70 @@
+diff --git a/envs/robot/curobo_planner.py b/envs/robot/curobo_planner.py
+index 5828e15..64fa512 100644
+--- a/envs/robot/curobo_planner.py
++++ b/envs/robot/curobo_planner.py
+@@ -78,6 +78,7 @@ class CuroboPlanner:
+             rotation_threshold=0.01,
+             high_precision=True,
+             collision_checker_type=CollisionCheckerType.MESH,
++            collision_cache={"mesh":64,"obb":16} if "arx5" in str(self.cfg.yaml_path) else None,
+             # The previous 0.4 m soft activation distance for the collision cost far exceeds
+             # cuRobo's default 0.025 m. With the table (ground_plate) as an obstacle, grasp
+             # targets (~13 cm above the table) sit entirely inside the 40 cm soft-collision band,
+@@ -118,6 +119,9 @@ class CuroboPlanner:
+                 continue
+             mesh = Mesh.from_pointcloud(actor.vertices, pitch=0.005, name=name)
+             obstacles.add_obstacle(mesh)
++        hook=getattr(self.task,"planner_robot_obstacles",None)
++        if owning is not None and hook is not None:
++            for obstacle in hook(owning):obstacles.add_obstacle(obstacle)
+         return obstacles
+  
+     def update_world(self):
+diff --git a/envs/robot/robot.py b/envs/robot/robot.py
+index 9e29985..8d7f8d6 100644
+--- a/envs/robot/robot.py
++++ b/envs/robot/robot.py
+@@ -35,6 +35,7 @@ class RobotManager:
+         self.sensor_type = task.cfg.tactile_sensor_type
+         if self.sensor_type in ['gsmini', 'gf225', 'xensews']: # franka panda
+             self.robot_type = 'franka_panda'
++        self.robot_type = getattr(robot_cfg, "robot_type", self.robot_type)
+ 
+         self.robot = Articulation(self.cfg.robot)
+         self.task.scene.articulations[name] = self.robot
+@@ -56,6 +57,13 @@ class RobotManager:
+             self.gripper_max_qpos = self.cfg.gripper_max_qpos
+             self.yaml_path = str(EMBODIMENTS_ROOT / 'franka' / 'curobo.yml')
+             offset = self.cfg.gripper_offset
++        elif self.robot_type == "arx5":
++            self.hand_name = "panda_hand"  # reused simulated gripper, not a Panda arm
++            self._arm_joint_names = [f"joint{i}" for i in range(1, 7)]
++            self._gripper_joint_names = ["panda_finger_joint1", "panda_finger_joint2"]
++            self.gripper_max_qpos = self.cfg.gripper_max_qpos
++            self.yaml_path = str(EMBODIMENTS_ROOT / "arx5" / "curobo.yml")
++            offset = self.cfg.gripper_offset
+         else:
+             raise NotImplementedError(f"Robot type {self.robot_type} not implemented.")
+  
+@@ -188,6 +196,8 @@ class RobotManager:
+                 'velocity': result.interpolated_plan.velocity.detach()
+             }
+         else:
++            if self.robot_type == "arx5":
++                print("ARX_PLAN_FAIL", result.status, "q", self.robot.data.joint_pos[0].tolist(), "goal", target_pose, flush=True)
+             return {'status': 'Fail', 'num_steps': 0, 'position': None, 'velocity': None}
+ 
+     def solve_ik(self, target_pose:Pose):
+diff --git a/envs/utils/actor.py b/envs/utils/actor.py
+index 207a4ae..d965847 100644
+--- a/envs/utils/actor.py
++++ b/envs/utils/actor.py
+@@ -135,7 +135,7 @@ class Actor(UipcObject):
+             else:
+                 view(is_constrained)[:] = 1
+                 aim_position_view = view(geo.vertices().find(builtin.aim_position))
+-                aim_position_view[:] = self.next_pts.reshape(1, -1, 3)
++                aim_position_view[:] = self.next_pts.reshape(aim_position_view.shape)
+  
+         if self.next_status == 'unset':
+             self.next_status = None

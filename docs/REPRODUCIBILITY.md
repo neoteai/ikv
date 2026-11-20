@@ -8,20 +8,37 @@ and sparse history settings. See the [training guide](IKV_POST_TRAINING.md).
 
 ## NeoSim-MEM
 
-Install the task definitions and configurations in the NeoSim checkout used for
-the evaluation. Start the policy server with its checkpoint and per-task
-normalization. Record the NeoSim revision, simulator assets, action execution
-cadence, denoising steps and memory settings alongside the results.
-
-Run one task per output directory. For example, with the environment variables
-set to the simulator checkout and installed task configuration:
+Use a dedicated checkout of [NeoSim](https://github.com/neoteai/NeoSim) at the
+revision below. The patch adds ARX-5 arm and collision-planner support and
+aligns deformable actor updates with the simulator's vertex buffer shape.
+Run these commands from the IKV checkout:
 
 ```bash
-python -m evaluations.neosim_mem.run \
-  --neosim-root "$NEOSIM_ROOT" --task-config "$TASK_CONFIG" \
+IKV_ROOT="$PWD"
+git clone https://github.com/neoteai/NeoSim.git "$NEOSIM_ROOT"
+git -C "$NEOSIM_ROOT" checkout e27c7c87e709ccd65dd6dc294e792c7b290dc5e4
+git -C "$NEOSIM_ROOT" apply "$IKV_ROOT/evaluations/neosim_mem/neosim.patch"
+cp -R "$IKV_ROOT/evaluations/neosim_mem/simulator/envs/." "$NEOSIM_ROOT/envs/"
+cp "$IKV_ROOT"/evaluations/neosim_mem/simulator/task_config/*.yml "$NEOSIM_ROOT/task_config/"
+```
+
+Set `NEOSIM_ROOT` to the desired checkout path before cloning. For the Cup
+task, extract `simulator/neosim-mem-arx5.tar.gz` from the IKV data release
+into that checkout. Install NeoSim and its simulation assets following its
+setup instructions. Start the policy server with the task checkpoint and
+normalization statistics. Run the evaluator from the NeoSim Python environment
+with IKV installed:
+
+```bash
+UNIVTAC_HEADLESS=1 ikv-neosim \
+  --neosim-root "$NEOSIM_ROOT" --task-config neosim_mem_collect \
   --model n0-twam --task neosim_mem_hidden_usb_slot \
   --port 8000 --start-seed 0 --episodes 100 --output results/hidden-usb
 ```
+
+Use `neosim_mem_arx5_collect` for Cup. Record the simulator asset revisions,
+action execution cadence, denoising steps and memory settings alongside the
+results.
 
 The runner selects the task instruction and arm count, records hashes of the
 task and client, and writes per-seed outcomes to `results.json`. Use the

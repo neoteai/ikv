@@ -74,7 +74,7 @@ exclude = ["ikv_runtime.tests*"]
 "training.memory" = ["prompts/*.txt"]
 "n0_twam.preprocessing" = ["sys2_prompt.txt"]
 "other_models_ikv.lingbot_va" = ["upstream.patch", "README.md"]
-"evaluations.neosim_mem" = ["prompts.json", "simulator/envs/*.py", "simulator/envs/robot/*.py", "simulator/task_config/*.yml"]
+"evaluations.neosim_mem" = ["prompts.json", "neosim.patch", "simulator/envs/*.py", "simulator/envs/robot/*.py", "simulator/task_config/*.yml"]
 
 [tool.black]
 line-length = 88
