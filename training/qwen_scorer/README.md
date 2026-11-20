@@ -1,48 +1,32 @@
-# Qwen scorer: SFT and offline FM-reward GRPO
+# Qwen3.5-4B scorer
 
-The source is managed here; existing training directories and jobs are not
-modified by importing or running the new code. Run commands from the repository
-root. Keep checkpoints, datasets, task configs, logs and credentials outside Git.
+The paper compares the parallel IKV scorer with a full Qwen3.5-4B vision-language
+model. This directory contains supervised fine-tuning (SFT) and executor-guided
+GRPO for that comparison. For the parallel scorer used by N0-TWAM with IKV,
+see [parallel scorer training](../parallel_scorer/).
 
-## Current contract
+Qwen reads three 256 × 256 RGB camera views at each frame through the query.
+It predicts patch utility on an 8 × 8 grid using JSON responses with
+`default_score` and `blocks` fields.
 
-The checked-in SFT is a source snapshot of the existing Qwen3.5 scorer:
-all original RGB frames 0..query, three cameras, 256x256 RGB, native 8x8 merged
-patch grid; JSON `default_score/blocks` output. It has **no tactile-image input
-or tactile/action score output**. Do not describe this checkpoint as a trained
-vision-tactile scorer. Extending that contract requires new data and training.
+## Supervised training
 
-SFT trains the vision encoder/merger plus language LoRA. GRPO v1 loads BOTH the
-SFT adapter and its `vision_state.pt`, freezes vision, and trains language LoRA.
-A second frozen SFT adapter is the KL reference; disabling adapters would give
-the wrong reference. The frozen vision is shared between policy and reference.
+Prepare teacher annotations with `export_dataset.py` and camera inputs with
+`prepare_rgb.py`. Run the context and quality checks required by the training
+configuration. Copy [the SFT configuration](sft.example.yaml) into your
+experiment directory and set its dataset, model and output paths. The package
+versions for SFT are in [requirements.lock.txt](requirements.lock.txt).
 
-## SFT
-
-`train.py` and its import dependencies retain the running implementation:
-full-history collation, assistant-only loss, context checks, chunked vision,
-bounded delta backward, activation offload, grouped checkpointing, balanced
-sampling, manual gradient synchronization, checkpoint/restart checks.
-
-`sft_source_manifest.json` records the original source hashes. The portable
-changes are an optional `final_dataset_marker` config path and an explicit
-`filter_quality.py --dataset` argument instead of machine-specific path rewrites.
-No active run configuration or output is copied.
-
-Copy `sft.example.yaml` to your experiment directory and fill paths. Existing
-data readiness and quality/hash markers are still required.
+Run from the repository root:
 
 ```bash
 accelerate launch --num_processes 2 training/qwen_scorer/train.py --config /path/to/sft.yaml
 ```
 
-`export_dataset.py` and `prepare_rgb.py` preserve the existing teacher-label
-export/RGB preparation pipeline. The export is a provisional snapshot: it does
-not independently certify all planned labels as complete. Existing context and
-quality audits must produce the readiness markers before SFT.
-
-`requirements.lock.txt` is the SFT environment snapshot, not an instruction to
-change an existing environment.
+SFT updates the vision encoder, its merger and the language LoRA adapter.
+GRPO loads the SFT adapter and its matching `vision_state.pt`, freezes the
+vision weights and updates the language adapter. A frozen copy of the SFT
+adapter supplies the KL reference and shares the vision encoder with the policy.
 
 ## GRPO semantics
 
