@@ -28,11 +28,17 @@ def main():
     torch.set_num_threads(a.cpu_threads)
     train=records(a.manifest);val=records(a.validation);check_disjoint(train,val)
     if not train or not val:raise ValueError("Nonempty training and validation splits required")
+    sensor_metadata = {}
+    if a.raw_model and any("shard" in row for row in train + val):
+        if not all("shard" in row for row in train + val):
+            raise ValueError("Raw annotation and positional sensor manifests cannot be mixed")
+        from .annotations import sensor_map
+        sensor_metadata["sensor_to_id"] = sensor_map()
     updates_per_epoch=(len(train)+a.accumulate-1)//a.accumulate
     epochs=a.epochs if a.epochs is not None else (a.max_updates+updates_per_epoch-1)//updates_per_epoch
     if epochs<1:raise ValueError("epochs must be positive")
     out=Path(a.output)
-    config=vars(a).copy()
+    config=dict(vars(a), **sensor_metadata)
     config["manifest_sha256"]=hashlib.sha256(Path(a.manifest).read_bytes()).hexdigest()
     config["validation_sha256"]=hashlib.sha256(Path(a.validation).read_bytes()).hexdigest()
     if a.resume:
@@ -87,7 +93,7 @@ def main():
             cuda_rng=torch.cuda.get_rng_state_all() if a.device.startswith("cuda") else [])
         atomic_save(state,out/"last-state.pt")
         revision=a.revision+(f":update-{updates}" if a.train_vision or a.train_text else "")
-        tmp=out/"last-scorer.tmp";save_scorer(model,tmp,encoder_revision=revision)
+        tmp=out/"last-scorer.tmp";save_scorer(model,tmp,encoder_revision=revision,**sensor_metadata)
         os.replace(tmp,out/"last-scorer.pt")
         if encoder:atomic_save(encoder.export_trainable(),out/"last-encoders.pt")
         (out/"status.json").write_text(json.dumps(dict(updates=updates,epoch=epoch,

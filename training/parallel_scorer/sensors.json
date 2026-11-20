@@ -1,0 +1,22 @@
+{
+  "observation.images.top": 0,
+  "observation.images.wrist_l": 1,
+  "observation.images.wrist_r": 2,
+  "egocentric_rgb": 3,
+  "l_tact_l": 4,
+  "l_tact_r": 5,
+  "l_wrist": 6,
+  "observation.image.left_wrist_left_tactile": 7,
+  "observation.image.left_wrist_right_tactile": 8,
+  "observation.images.tactile_a": 9,
+  "observation.images.tactile_b": 10,
+  "observation.images.tactile_left_left": 11,
+  "observation.images.tactile_left_right": 12,
+  "observation.images.tactile_ll": 13,
+  "observation.images.tactile_lr": 14,
+  "observation.images.tactile_rl": 15,
+  "observation.images.tactile_rr": 16,
+  "r_tact_l": 17,
+  "r_tact_r": 18,
+  "r_wrist": 19
+}

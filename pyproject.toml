@@ -70,7 +70,7 @@ include = ["script", "n0_twam*", "ikv_runtime*", "training", "training.*",
 exclude = ["ikv_runtime.tests*"]
 
 [tool.setuptools.package-data]
-"training.parallel_scorer" = ["rl.example.yaml"]
+"training.parallel_scorer" = ["rl.example.yaml", "sensors.json"]
 "training.memory" = ["prompts/*.txt"]
 "n0_twam.preprocessing" = ["sys2_prompt.txt"]
 "other_models_ikv.lingbot_va" = ["upstream.patch", "README.md"]

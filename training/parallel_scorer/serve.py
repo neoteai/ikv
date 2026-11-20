@@ -90,8 +90,9 @@ class ArchiveScorer:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for field in ("checkpoint", "encoder", "encoder-revision", "sensor-map"):
+    for field in ("checkpoint", "encoder", "encoder-revision"):
         parser.add_argument("--" + field, required=True)
+    parser.add_argument("--sensor-map", type=Path, help="Sensor map for checkpoints without embedded IDs")
     parser.add_argument("--step-seconds", type=float, required=True)
     parser.add_argument("--encoder-state")
     parser.add_argument("--max-feature-bytes", type=int, default=8 * 1024**3)
@@ -105,7 +106,9 @@ def main():
     encoder = QwenEncoders(args.encoder, args.encoder_revision, args.device).eval()
     if args.encoder_state:
         encoder.restore(torch.load(args.encoder_state, map_location="cpu", weights_only=True))
-    sensors = json.loads(Path(args.sensor_map).read_text())
+    sensors = json.loads(args.sensor_map.read_text()) if args.sensor_map else scorer.info.get("sensor_to_id")
+    if not sensors:
+        parser.error("This checkpoint requires --sensor-map")
     engine = ArchiveScorer(encoder, scorer, sensors, args.step_seconds, args.max_feature_bytes)
 
     class Handler(BaseHTTPRequestHandler):

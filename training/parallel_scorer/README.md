@@ -13,7 +13,9 @@ For original MP4 files with different names, add `--match-media` to search
 under `$MEDIA_ROOT` by size and SHA-256. For an existing mapping, provide `--media-map` with a JSON object mapping
 each release video path to its local file. The loader requires PyArrow and PyAV.
 It decodes the annotated source frame IDs in view order, including the tactile
-streams. The split uses trajectory IDs and defaults to 10% validation.
+streams. Each camera or tactile sensor has a fixed embedding ID across datasets.
+SFT checkpoints store the [sensor mapping](sensors.json) used by the online
+scorer. The split uses trajectory IDs and defaults to 10% validation.
 
 ```bash
 python -m training.parallel_scorer.annotations \

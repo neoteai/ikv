@@ -8,6 +8,11 @@ from pathlib import Path
 import numpy as np
 
 
+@lru_cache(maxsize=1)
+def sensor_map():
+    return json.loads(Path(__file__).with_name("sensors.json").read_text())
+
+
 @lru_cache(maxsize=8)
 def shard(path):
     import pyarrow.parquet as pq
@@ -52,7 +57,8 @@ def packet(encoder, record):
         raise ValueError("View count differs from the release")
     features = encoder.images([image for moment in zip(*cameras) for image in moment])
     device = features.device
-    sensors = torch.arange(len(views), device=device).repeat_interleave(64).repeat(len(frames))
+    view_index = torch.arange(len(views), device=device).repeat_interleave(64).repeat(len(frames))
+    sensors = torch.tensor([sensor_map()[v["view"]] for v in views], device=device)
     tactile = torch.tensor(["tact" in v["view"].lower() for v in views], device=device)
     xy = torch.cartesian_prod(torch.arange(8), torch.arange(8)).float().to(device) / 7
     raw = row["scores_uint8"]
@@ -61,8 +67,8 @@ def packet(encoder, record):
         raise ValueError("Invalid annotation tensor")
     result = dict(features=features, text=encoder.task(row["task_text"]),
                   times=torch.tensor(frames, device=device).float().repeat_interleave(len(views)*64) / row["source_fps"],
-                  xy=xy.repeat(len(frames)*len(views), 1), modalities=tactile[sensors].long(),
-                  sensors=sensors, query_time=frames[-1]/row["source_fps"],
+                  xy=xy.repeat(len(frames)*len(views), 1), modalities=tactile[view_index].long(),
+                  sensors=sensors[view_index], query_time=frames[-1]/row["source_fps"],
                   ids=[f'{record["episode_id"]}:{f}:{c}:{p}' for f in frames for c in range(len(views)) for p in range(64)],
                   targets=torch.from_numpy(np.frombuffer(raw, dtype=np.uint8).copy()).to(device).float(),
                   encoder_revision=encoder.revision)
