@@ -231,3 +231,22 @@ def test_native_slot_rejects_mixed_historical_frames():
     with pytest.raises(ValueError, match="different times"):
         partition_observation_slots(packet, torch.tensor([[0, 0, 1, 1]]),
                                     torch.tensor([1]), [0, 1])
+
+
+def test_expert_prefix_keeps_full_task_reference():
+    from training.parallel_scorer.prepare_neosim_rl import prefix_batch
+
+    batch = {
+        "task_reference_dino": torch.arange(384),
+        "text_emb": torch.zeros(64, 8),
+        "dino_features": torch.zeros(11, 64, 384),
+        "latents": torch.zeros(4, 11, 8, 8),
+        "tactile_global_latent": torch.zeros(2, 4, 11, 8, 8),
+        "tactile_cond_drop": torch.tensor(False),
+    }
+    clipped = prefix_batch(batch, 5)
+    torch.testing.assert_close(clipped["task_reference_dino"][0], batch["task_reference_dino"])
+    assert clipped["text_emb"].shape == (1, 64, 8)
+    assert clipped["dino_features"].shape == (1, 5, 64, 384)
+    assert clipped["latents"].shape == (1, 4, 5, 8, 8)
+    assert clipped["tactile_global_latent"].shape == (1, 2, 4, 5, 8, 8)
