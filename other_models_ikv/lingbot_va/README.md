@@ -11,11 +11,18 @@ export PYTHONPATH="$IKV_ROOT:$PWD/wan_va:${PYTHONPATH:-}"
 Start the three-camera RGB scorer in the encoder environment:
 
 ```sh
-python -m training.memory.online_scorer --binding "$BINDING" --device cuda:0
+python -m training.memory.online_scorer \
+  --checkpoint "$SCORER_CHECKPOINT" --encoder "$QWEN_ENCODER" \
+  --sensors observation.images.top observation.images.wrist_l observation.images.wrist_r \
+  --step-seconds "$LATENT_STEP_SECONDS" --device cuda:0
 ```
 
+Set `LATENT_STEP_SECONDS` to the interval between observed latent frames, in
+seconds. For example, a stride of 12 source frames at 30 Hz gives 0.4.
+Use the frozen encoder matching the scorer checkpoint.
+
 In the policy environment set `IKV_SCORER_ENDPOINT` to the scorer HTTP endpoint
-and `IKV_SCORER_SHA256` to the bound checkpoint digest, then launch the upstream
+and `IKV_SCORER_SHA256` to the SHA-256 of the scorer checkpoint, then launch the upstream
 policy server with its task configuration. Camera order must match training.
 RobotWin uses the high, left wrist and right wrist views.
 

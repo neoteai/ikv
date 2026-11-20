@@ -59,3 +59,16 @@ def test_history_conditions_on_current_without_returning_current_or_future():
     for history,context in [(1,1),(2,1),(1,4),(-1,2)]:
         with pytest.raises(ValueError,match="History must precede"):
             bank.score_history(history,context)
+
+
+def test_policy_camera_order_and_observation_time_reach_scorer():
+    class InspectPacket(Scorer):
+        def logits(self, packet):
+            assert packet["sensors"][::64].tolist() == [2, 0, 1, 2, 0, 1]
+            assert packet["times"][::64].tolist() == [0., 0., 0., .25, .25, .25]
+            assert packet["query_time"] == .25
+            return super().logits(packet)
+
+    bank = ObservedPrefix(Encoder(), InspectPacket(), "pick", (2, 0, 1), .25)
+    bank.append(0, np.zeros((2, 3, 256, 256, 3), dtype=np.uint8))
+    assert bank.score(2).shape == (384,)
