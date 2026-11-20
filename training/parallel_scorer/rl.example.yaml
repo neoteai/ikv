@@ -11,7 +11,7 @@ reward_weights: [0.3333333333333333, 0.3333333333333333, 0.3333333333333333]
 # FIFO calibration on the training split before the first GRPO update.
 calibration_queries_per_task: 8
 calibration_draws: 4
-budget_choices: [[1024, 256, 512], [2048, 256, 1024]]
+# Modality budgets are read from n0_resolved_config.
 group_size: 4
 gradient_accumulation_frames: 4
 learning_rate: 0.00001

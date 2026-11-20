@@ -117,6 +117,17 @@ def paths(task):
         runs=root / "runs",
     )
 
+def modality_budgets(config):
+    """Return native slot limits in executor order: video, action, tactile."""
+    retention = config["kv_retention"]
+    limits = [retention[key] for key in ("video_capacity", "action_capacity", "tactile_capacity")]
+    if any(type(limit) is not int or limit < 0 for limit in limits):
+        raise ValueError("Expected nonnegative integer modality capacities")
+    if sum(limits) != config["ikv_train_capacity"]:
+        raise ValueError("Modality budgets do not match the Stage 1 capacity")
+    return limits
+
+
 def accumulation(world_size):
     if world_size not in (1, 2, 4, 8):
         raise ValueError("Supported GPU/process counts: 1, 2, 4, 8")

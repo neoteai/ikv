@@ -118,6 +118,10 @@ def main():
     p=argparse.ArgumentParser();p.add_argument("--config",required=True);a=p.parse_args()
     import yaml
     cfg=yaml.safe_load(Path(a.config).read_text())
+    if "budget_choices" not in cfg:
+        from n0_twam.task_pipeline.config import modality_budgets
+        resolved = json.loads(Path(cfg["n0_resolved_config"]).read_text())
+        cfg["budget_choices"] = [modality_budgets(resolved)]
     out=Path(cfg["output"])
     rank=int(os.environ.get("RANK",0));world=int(os.environ.get("WORLD_SIZE",1))
     device=f"cuda:{os.environ.get('LOCAL_RANK',0)}" if world>1 else cfg.get("device","cuda:0")

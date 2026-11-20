@@ -48,7 +48,7 @@ python -m training.parallel_scorer.prepare_neosim_rl \
   --sft-root "$SFT_BANK_ROOT" --n0-root "$N0_TASK_ROOT" --output manifests-rl
 ```
 
-Copy [rl.example.yaml](rl.example.yaml) to the experiment directory. Set the scorer checkpoint, Stage 1 resolved configuration and transformer directory, training manifest (`manifests-rl/train.aligned.jsonl`), and output directory. Use `held_out_manifest` for the corresponding validation manifest. Budget triples are native slot counts in video, action, tactile order.
+Copy [rl.example.yaml](rl.example.yaml) to the experiment directory. Set the scorer checkpoint, Stage 1 resolved configuration and transformer directory, training manifest (`manifests-rl/train.aligned.jsonl`), and output directory. Use `held_out_manifest` for the corresponding validation manifest. Calibration and policy updates both use the capacities in the resolved Stage 1 configuration. To train across other budgets, supply `budget_choices` as triples of native video, action and tactile slot counts.
 
 ```bash
 python -m training.parallel_scorer.train_rl --config "$GRPO_CONFIG"

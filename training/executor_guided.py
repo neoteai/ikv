@@ -88,20 +88,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("task-config", "stage1-checkpoint", "scorer", "manifest", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--budgets", type=int, nargs=3, required=True, metavar=("VIDEO", "ACTION", "TACTILE"))
+    parser.add_argument("--budgets", type=int, nargs=3, help="Override the task modality capacities", metavar=("VIDEO", "ACTION", "TACTILE"))
     parser.add_argument("--steps", type=int, default=2000)
     parser.add_argument("--save-every", type=int, default=100)
     args = parser.parse_args()
-    if min(args.budgets) < 0 or min(args.steps, args.save_every) < 1:
+    if (args.budgets is not None and min(args.budgets) < 0) or min(args.steps, args.save_every) < 1:
         parser.error("Expected nonnegative budgets and positive step counts")
     if not (args.stage1_checkpoint / "transformer").is_dir():
         parser.error("Stage 1 checkpoint must contain the native transformer directory")
     from n0_twam.train import Trainer, init_distributed
-    from n0_twam.task_pipeline.config import load_task, training_config
+    from n0_twam.task_pipeline.config import load_task, modality_budgets, training_config
     rank, local_rank, world = (int(os.environ.get(key, default)) for key, default in
                                (("RANK", "0"), ("LOCAL_RANK", "0"), ("WORLD_SIZE", "1")))
     init_distributed(world, local_rank, rank)
     config = training_config(load_task(args.task_config), "ikv", world)
+    if args.budgets is None:
+        args.budgets = modality_budgets(config)
     config.update(rank=rank, local_rank=local_rank, world_size=world, seed=getattr(config,"seed",42),
                   resume_from=str(args.stage1_checkpoint), save_root=str(args.output), num_steps=args.steps,
                   enable_wandb=False, tactile_cfg_prob=0., save_training_state=False)
