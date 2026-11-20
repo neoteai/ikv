@@ -23,9 +23,13 @@ The default recipe runs 16,000 optimizer updates. Historical patch labels superv
 
 Start with the supervised scorer and a frozen Stage 1 N0-TWAM executor. Each training record pairs a scorer feature packet with an expert latent batch, a subsequent prediction target, and the mapping from native KV slots to scorer patches. Each RGB slot uses its matching patch. Each tactile slot averages its aligned 2 × 2 block from the same sensor and frame.
 
-For NeoSim feature banks, prepare the aligned manifests from the SFT bank directory and prepared executor task root:
+Build the NeoSim feature bank from the released annotations and source videos, then align it to the prepared executor task. Use the same encoder revision and sensor mapping as supervised training. If the videos use their original names, pass `--media-map` with the mapping from release IDs to local MP4 paths.
 
 ```bash
+python -m training.parallel_scorer.prepare_neosim_bank \
+  --dataset "$DATASET" --media-root "$MEDIA_ROOT" --task "$TASK_NAME" \
+  --model "$QWEN_MODEL" --revision "$QWEN_REVISION" --output "$SFT_BANK_ROOT"
+
 python -m training.parallel_scorer.prepare_neosim_rl \
   --sft-root "$SFT_BANK_ROOT" --n0-root "$N0_TASK_ROOT" --output manifests-rl
 ```

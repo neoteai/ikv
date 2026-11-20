@@ -2,6 +2,14 @@ import json,hashlib,pathlib,torch,numpy as np
 from easydict import EasyDict
 from n0_twam.dataset.lerobot_latent_dataset import LatentLeRobotDataset
 import argparse
+
+def file_digest(path):
+ digest = hashlib.sha256()
+ with path.open("rb") as stream:
+  for block in iter(lambda: stream.read(8 * 1024 * 1024), b""):
+   digest.update(block)
+ return digest.hexdigest()
+
 parser=argparse.ArgumentParser(description="Verify SFT banks and build causal NeoSim FM manifests")
 parser.add_argument('--output',required=True);parser.add_argument('--sft-root',required=True);parser.add_argument('--n0-root',required=True)
 a=parser.parse_args();P=pathlib.Path(a.output);S=pathlib.Path(a.sft_root);N=pathlib.Path(a.n0_root)
@@ -14,15 +22,19 @@ for e in episodes:
  if ready['contract']!=e['contract_sha256'] or ready['key']!=e['key']:raise ValueError('bank identity')
  # Pin existing SFT artifacts, without modifying the feature bank.
  for name,expected in ready['hashes'].items():
-  h=hashlib.sha256()
-  with (root/name).open('rb') as f:
-   for block in iter(lambda:f.read(8*1024*1024),b''):h.update(block)
-  if h.hexdigest()!=expected:raise ValueError('bank hash mismatch')
- if task not in ds:ds[task]=LatentLeRobotDataset(str(N/'pool/train'/task),C)
+  if file_digest(root/name)!=expected:raise ValueError('bank hash mismatch')
+ if task not in ds:
+  dataset = N/'pool/train'/task
+  if not dataset.is_dir() and N.name == task:
+   dataset = N/'dataset'
+  ds[task] = LatentLeRobotDataset(str(dataset.resolve()), C)
  d=ds[task]
  for view in e['views']:
   expected=d.root/'videos'/f'chunk-{ep//int(d.meta.info.get("chunks_size",1000)):03d}'/view['view']/f'episode_{ep:06d}.mp4'
-  if pathlib.Path(view['path']).resolve()!=expected.resolve():raise ValueError('SFT/native video source mismatch')
+  if pathlib.Path(view['path']).resolve()!=expected.resolve():
+   original = pathlib.Path(view['path'])
+   if original.stat().st_size != expected.stat().st_size or file_digest(original) != file_digest(expected):
+    raise ValueError(f'SFT/native video source mismatch: {expected}')
  hits=[i for i,m in enumerate(d.new_metas) if m['episode_index']==ep and m['start_frame']==0]
  if len(hits)!=1:raise ValueError(('complete episode required',task,ep,hits))
  i=hits[0];m=d.new_metas[i];raw=d._get_range_latent_data(0,m['end_frame'],ep)
