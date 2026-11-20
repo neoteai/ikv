@@ -1,9 +1,11 @@
 import json
 import sys
+from pathlib import Path
 
 import pytest
 
-from evaluations.neosim_mem.run import main, summarize
+from evaluations.neosim_mem.run import TASK_ARMS, main, summarize
+from n0_twam.task_pipeline.config import load_task
 
 
 @pytest.mark.parametrize("model,prefix,task,dual,isolated", [
@@ -46,3 +48,19 @@ def test_substitute_seed_cannot_complete_run(tmp_path):
     log.write_text("[1] Seed 7 success after 1s.\n[2] Seed 9 failed after 1s.\nFinal: 1/2 success.")
     with pytest.raises(ValueError, match="outside"):
         summarize(log, 2, 7)
+
+
+@pytest.mark.parametrize("task", sorted(TASK_ARMS))
+def test_training_matches_evaluation_task(task, tmp_path, monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    prompts = json.loads((root / "evaluations/neosim_mem/prompts.json").read_text())
+    for variable in ("TASK_SOURCE", "TASK_WORK_ROOT", "BASE_CHECKPOINT",
+                     "DINO_MODEL", "TASK_REFERENCE_IMAGE"):
+        monkeypatch.setenv(variable, str(tmp_path / variable))
+    training = load_task(root / "examples/tasks" / f"{task}.json")
+    assert training["name"] == task
+    assert training["prompt"] == prompts[task]
+    robot = training["robot"]
+    assert robot["arms"] == TASK_ARMS[task]
+    assert len(robot["cameras"]) == 1 + robot["arms"]
+    assert len(robot["tactile"]) == 2 * robot["arms"]
