@@ -72,6 +72,7 @@ def packet(encoder, record):
                   ids=[f'{record["episode_id"]}:{f}:{c}:{p}' for f in frames for c in range(len(views)) for p in range(64)],
                   targets=torch.from_numpy(np.frombuffer(raw, dtype=np.uint8).copy()).to(device).float(),
                   encoder_revision=encoder.revision)
+    result["supervised"] = result["times"] < result["query_time"]
     validate_packet(result)
     return result
 
@@ -110,10 +111,8 @@ def main():
     group.add_argument("--match-media", action="store_true", help="Match MP4 files under --media-root by SHA-256")
     group.add_argument("--media-map", type=Path, help="JSON mapping of release media IDs to local video paths")
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--validation-fraction", type=float, default=0.1)
     args = parser.parse_args()
-    if not 0 < args.validation_fraction < 1:
-        parser.error("validation fraction must be between zero and one")
+    trajectory_splits = json.loads((args.dataset / "trajectory-splits.json").read_text())
     paths = sorted((args.dataset / "data").glob("*.parquet"))
     if not paths:
         parser.error("no annotation shards in dataset/data")
@@ -125,12 +124,13 @@ def main():
     for path in paths:
         source = shard(path)
         for group in range(source.num_row_groups):
-            rows = source.read_row_group(group, columns=["views", "trajectory_key"]).to_pylist()
+            rows = source.read_row_group(group, columns=["views", "trajectory_key", "source_frame_ids"]).to_pylist()
             for index, row in enumerate(rows):
                 episode = row["trajectory_key"]
-                bucket = int.from_bytes(hashlib.sha256(episode.encode()).digest()[:8], "big") / 2**64
+                if len(row["source_frame_ids"]) == 1:
+                    continue
                 media = [str((root / mapping.get(v["path"], v["path"])).resolve()) for v in row["views"]]
-                name = "validation" if bucket < args.validation_fraction else "train"
+                name = trajectory_splits[episode]
                 splits[name].append(dict(shard=str(path.resolve()), group=group, row=index,
                                          episode_id=episode, media=media))
     for path in {p for rows in splits.values() for row in rows for p in row["media"]}:

@@ -15,7 +15,7 @@ each release video path to its local file. The loader requires PyArrow and PyAV.
 It decodes the annotated source frame IDs in view order, including the tactile
 streams. Each camera or tactile sensor has a fixed embedding ID across datasets.
 SFT checkpoints store the [sensor mapping](sensors.json) used by the online
-scorer. The split uses trajectory IDs and defaults to 10% validation.
+scorer. The released trajectory split provides 5,818 training queries and 1,034 validation queries. The 521 initial queries supply context only. Only patches preceding the query frame receive supervision.
 
 ```bash
 python -m training.parallel_scorer.annotations \
