@@ -1,4 +1,4 @@
-# LingBot-VA inference
+# LingBot-VA with IKV
 
 Use LingBot-VA revision `7c6ffa9bfc4b83582cafc860fab4c82cc7deeeeb`.
 Set `IKV_ROOT` to the IKV checkout. From the LingBot checkout run:
@@ -7,6 +7,25 @@ Set `IKV_ROOT` to the IKV checkout. From the LingBot checkout run:
 git apply "$IKV_ROOT/other_models_ikv/lingbot_va/upstream.patch"
 export PYTHONPATH="$IKV_ROOT:$PWD/wan_va:${PYTHONPATH:-}"
 ```
+
+## Training
+
+The training adapter applies a frozen scorer’s selection to LingBot-VA’s native video and action attention. Prepare the train and validation plans from the task splits, three ordered camera streams, prepared task datasets and task configuration directory specified in the campaign JSON:
+
+```sh
+python -m training.memory.prepare_plans \
+  --campaign "$CAMPAIGN" --checkpoint "$SCORER_CHECKPOINT" \
+  --encoder "$QWEN_ENCODER" --encoder-manifest "$ENCODER_MANIFEST" \
+  --output "$PLAN_ROOT"
+```
+
+The encoder manifest contains the pinned Hub revision and file digests. Set `model` to `lingbot`, `mode` to `scorer`, and `binding` to the resulting `binding.json` in the training JSON. Set `source_root` to the upstream checkout, `normalization` to the action statistics JSON, `save_root` to the run directory and `model_config` to the native model and dataset configuration. Launch from the IKV checkout in the LingBot training environment:
+
+```sh
+torchrun --standalone --nproc-per-node=1 -m training.memory.train --config "$TRAIN_CONFIG"
+```
+
+## Inference
 
 Start the three-camera RGB scorer in the encoder environment:
 

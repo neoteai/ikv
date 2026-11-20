@@ -92,7 +92,7 @@ def main():
         if binding["chunk_size"]!=2:raise ValueError("Expected two-frame memory plans")
         for name,digest in binding["encoder_sha256"].items():
             if sha256(Path(binding["encoder"])/name)!=digest:raise ValueError("Encoder changed after binding")
-        sensor_ids, step_seconds = (0, 1, 2), 12/30
+        sensor_ids, step_seconds = binding.get("sensor_ids", (0, 1, 2)), 12/30
     else:
         if not args.encoder or not args.sensors or args.step_seconds is None:
             p.error("--checkpoint requires --encoder, --sensors and --step-seconds")

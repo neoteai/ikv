@@ -7,7 +7,7 @@ do not replace its keys or values.
 | Executor | Entry point |
 | --- | --- |
 | DM0.5 | [OpenDM integration](dm05/README.md) · [Policy adapter](dm05/model.py) |
-| LingBot-VA | [Training](lingbot_va/train.py) · [Inference](lingbot_va/README.md) |
+| LingBot-VA | [Training](lingbot_va/README.md#training) · [Inference](lingbot_va/README.md#inference) |
 | HWM-0 | [Native KV integration](vpp2_hwm/hwm0.patch) |
 | VPP2 | [Native KV integration](vpp2_hwm/vpp2.patch) |
 

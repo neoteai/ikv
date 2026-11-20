@@ -33,14 +33,22 @@ def main():
     scorer=RuntimeScorer(a.checkpoint,a.device)
     revision=scorer.info["encoder_revision"]
     if not a.device.startswith("cuda"):raise ValueError("Audited native plans require CUDA BF16 scoring")
-    if revision.split(":")[1:]!=["linear-patch-v1"]:raise ValueError("Only the frozen linear-patch-v1 encoder is supported")
+    suffix = revision.split(":")[1:]
+    if suffix not in ([], ["linear-patch-v1"]):
+        raise ValueError("Plans require the frozen Qwen encoder revision")
+    feature_revision = revision.split(":", 1)[0] + ":linear-patch-v1"
+    cameras = campaign["cameras"]
+    if len(cameras) != 3 or len(set(cameras)) != 3:
+        raise ValueError("Expected three distinct policy cameras in native order")
+    sensor_map = scorer.info.get("sensor_to_id")
+    sensor_ids = [sensor_map[name] for name in cameras] if sensor_map else [0, 1, 2]
     encoder_hashes=verify_encoder(a.encoder,revision,a.encoder_manifest)
     input_hashes={"splits":sha256(campaign["splits"])}
     for task in json.loads(Path(campaign["splits"]).read_text())["per_task"]:
         input_hashes[task]=sha256(Path(campaign["task_config_root"])/f"{task}.json")
     binding=dict(version=VERSION,chunk_size=2,encoder_sha256=encoder_hashes,inputs_sha256=input_hashes,checkpoint=str(Path(a.checkpoint).absolute()),
         scorer_sha256=sha256(a.checkpoint),encoder=str(Path(a.encoder).absolute()),
-        encoder_revision=revision,encoder_image_batch=CANONICAL_IMAGE_BATCH,encoder_environment=encoder_environment(),budgets=[3584,512],plan_root=str(out.absolute()),
+        encoder_revision=revision,sensor_ids=sensor_ids,encoder_image_batch=CANONICAL_IMAGE_BATCH,encoder_environment=encoder_environment(),budgets=[3584,512],plan_root=str(out.absolute()),
         campaign_sha256=sha256(a.campaign),prefix_sampling="native-VAE-anchor-RGB",
         rgb_contract="canonical-RGB-torch-bilinear-u8-round-v1")
     bp=out/"binding.json"
@@ -53,7 +61,6 @@ def main():
         if encoder is None:encoder=QwenEncoders(a.encoder,revision,a.device,image_batch=CANONICAL_IMAGE_BATCH).eval()
         return encoder
     split=json.loads(Path(campaign["splits"]).read_text())["per_task"]
-    cameras=campaign["cameras"]
     done=[]
     for task,selection in split.items():
         root=Path(campaign["prepared_root"])/task/"dataset"
@@ -71,14 +78,14 @@ def main():
                 if old["binding_sha256"]!=sha256(bp):raise ValueError("Stale completed plan")
                 done.append(str(target));continue
             features,text,times,anchors,sources,feature_key=episode_features(
-                root,episode,length,cameras,prompt,revision,encoder_hashes,get_encoder,a.feature_root)
+                root,episode,length,cameras,prompt,feature_revision,encoder_hashes,get_encoder,a.feature_root)
             frames=len(features)
             xy=torch.stack(torch.meshgrid(torch.arange(8),torch.arange(8),indexing="ij"),-1).reshape(-1,2)/7.
             def score_prefix(n):
                 packet=dict(features=features[:n].reshape(n*192,-1),text=text,
                     times=times[:n].repeat_interleave(192),xy=xy.repeat(n*3,1),
                     modalities=torch.zeros(n*192,dtype=torch.long),
-                    sensors=torch.arange(3).repeat_interleave(64).repeat(n),
+                    sensors=torch.tensor(sensor_ids).repeat_interleave(64).repeat(n),
                     query_time=float(times[n-1]),ids=list(range(n*192)),encoder_revision=revision)
                 scores=scorer.logits(packet).cpu()
                 return scorer_to_native(scores.reshape(n,3,8,8)).flatten()
