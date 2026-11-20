@@ -27,8 +27,8 @@ def summarize(log_path, expected, start_seed):
             match = episode.search(line)
             if match:
                 seed = int(match[1])
-                if seed < start_seed:
-                    raise ValueError(f"Seed {seed} precedes requested evaluation range")
+                if not start_seed <= seed < start_seed + expected:
+                    raise ValueError(f"Seed {seed} outside requested evaluation range")
                 if seed in outcomes:
                     raise ValueError(f"Duplicate evaluated seed: {seed}")
                 outcomes[seed] = match[2] == "success"
@@ -71,35 +71,43 @@ def main():
     if not task_source.is_file():
         parser.error(f"Missing NeoSim-MEM task implementation: {task_source}")
     digest = hashlib.sha256(client.read_bytes()).hexdigest()
-    command = [sys.executable, str(client), args.task, args.task_config,
-               "--prompt", args.prompt, "--server_host", args.host, "--server_port",
-               str(args.port), "--start_seed", str(args.start_seed), "--total_num", str(args.episodes)]
-    args.output.mkdir(parents=True, exist_ok=False)
-    manifest = dict(model=args.model, arms=args.arms, task=args.task, start_seed=args.start_seed, episodes=args.episodes,
-                    task_sha256=hashlib.sha256(task_source.read_bytes()).hexdigest(),
-                    client_sha256=digest, command=command)
-    (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2))
-    if args.task == "neosim_mem_tactile_chip_selection":
-        outcomes = {}
-        for seed in range(args.start_seed, args.start_seed + args.episodes):
-            episode_command = command.copy()
-            episode_command[-3] = str(seed)
-            episode_command[-1] = "1"
-            log_path = args.output / f"seed-{seed}.log"
-            with log_path.open("w") as log:
-                subprocess.run(episode_command, cwd=root, stdout=log, stderr=subprocess.STDOUT,
-                               env={**os.environ, "NEOSIM_CHIP_CREATION_SEED": str(seed)}, check=True)
-            record = summarize(log_path, 1, seed)["seed_outcomes"]
-            if seed not in record:
-                raise ValueError(f"Expected chip episode for seed {seed}")
-            outcomes.update(record)
-        successes = sum(outcomes.values())
-        summary = dict(successes=successes, episodes=args.episodes,
-                       success_rate=successes / args.episodes, seed_outcomes=outcomes)
+    config_arg = Path(args.task_config)
+    if config_arg.suffix in (".yml", ".yaml"):
+        config_path = root / config_arg
     else:
-        with (args.output / "evaluation.log").open("w") as log:
-            subprocess.run(command, cwd=root, stdout=log, stderr=subprocess.STDOUT, check=True)
-        summary = summarize(args.output / "evaluation.log", args.episodes, args.start_seed)
+        config_path = root / "task_config" / (args.task_config + ".yml")
+    if not config_path.is_file():
+        parser.error(f"Missing NeoSim task configuration: {config_path}")
+    base_command = [sys.executable, str(client), args.task, str(config_path),
+                    "--prompt", args.prompt, "--server_host", args.host,
+                    "--server_port", str(args.port)]
+    isolated = args.task == "neosim_mem_tactile_chip_selection"
+    end = args.start_seed + args.episodes
+    runs = []
+    for seed in range(args.start_seed, end, 1 if isolated else args.episodes):
+        count = 1 if isolated else args.episodes
+        command = base_command + ["--start_seed", str(seed), "--max_seed", str(seed + count - 1),
+                                  "--total_num", str(count)]
+        runs.append(dict(start_seed=seed, episodes=count, command=command,
+                         log=f"seed-{seed}.log" if isolated else "evaluation.log",
+                         env={"NEOSIM_CHIP_CREATION_SEED": str(seed)} if isolated else {}))
+
+    args.output.mkdir(parents=True, exist_ok=False)
+    manifest = dict(model=args.model, arms=args.arms, task=args.task, start_seed=args.start_seed,
+                    episodes=args.episodes, task_sha256=hashlib.sha256(task_source.read_bytes()).hexdigest(),
+                    config_sha256=hashlib.sha256(config_path.read_bytes()).hexdigest(),
+                    client_sha256=digest, runs=runs)
+    (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    outcomes = {}
+    for run in runs:
+        log_path = args.output / run["log"]
+        with log_path.open("w") as log:
+            subprocess.run(run["command"], cwd=root, stdout=log, stderr=subprocess.STDOUT,
+                           env={**os.environ, **run["env"]}, check=True)
+        outcomes.update(summarize(log_path, run["episodes"], run["start_seed"])["seed_outcomes"])
+    successes = sum(outcomes.values())
+    summary = dict(successes=successes, episodes=args.episodes,
+                   success_rate=successes / args.episodes, seed_outcomes=outcomes)
     (args.output / "results.json").write_text(json.dumps(summary, indent=2))
 
 

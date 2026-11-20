@@ -41,5 +41,8 @@ action execution cadence, denoising steps and memory settings alongside the
 results.
 
 The runner selects the task instruction and arm count, records hashes of the
-task and client, and writes per-seed outcomes to `results.json`. Use the
+task, configuration and client, and writes per-seed outcomes to `results.json`.
+Each run covers consecutive seeds starting at `--start-seed`. A simulator or
+policy reset error leaves the run incomplete. The manifest records each client
+command and the creation seed for each Chip process. Use the
 success count and evaluated episode count for each task when reporting results.

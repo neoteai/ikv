@@ -68,3 +68,63 @@ index 207a4ae..d965847 100644
   
          if self.next_status == 'unset':
              self.next_status = None
+diff --git a/eval/eval_lbva_ee_cl.py b/eval/eval_lbva_ee_cl.py
+index 3e1e9b9..f3c2a73 100644
+--- a/eval/eval_lbva_ee_cl.py
++++ b/eval/eval_lbva_ee_cl.py
+@@ -255,10 +255,7 @@ def eval_policy(task, expert_check, start_seed, max_seed, test_total_num, instru
+         try:
+             task.reset(seed=seed, instructions=instructions[instruciton_type])
+             task.mean_steps = task.cfg.step_lim
+-            try:
+-                client.infer(dict(reset=True, prompt=args_cli.prompt))   # = policy.reset()
+-            except Exception:
+-                pass
++            client.infer(dict(reset=True, prompt=args_cli.prompt))
+             globals()['_VTA_FIRST'] = True   # after each seed reset, chunk0 skips frame 0 again
+             while task.take_action_cnt < task.cfg.step_lim:
+                 observation = task._get_observations()
+diff --git a/eval/eval_lbva_ee_dual_cl.py b/eval/eval_lbva_ee_dual_cl.py
+index 8894336..f415102 100644
+--- a/eval/eval_lbva_ee_dual_cl.py
++++ b/eval/eval_lbva_ee_dual_cl.py
+@@ -145,8 +145,7 @@ def eval_policy(task, expert_check, start_seed, max_seed, test_total_num, instru
+         try:
+             task.reset(seed=seed, instructions=instructions[instruciton_type])
+             task.mean_steps = task.cfg.step_lim
+-            try: client.infer(dict(reset=True, prompt=args_cli.prompt))
+-            except Exception: pass
++            client.infer(dict(reset=True, prompt=args_cli.prompt))
+             globals()['_VTA_FIRST'] = True   # reset: cold-seed flag
+             while task.take_action_cnt < task.cfg.step_lim:
+                 vta_eval(task, task._get_observations())
+diff --git a/eval/eval_twam_ee_cl.py b/eval/eval_twam_ee_cl.py
+index de68e30..4f27a05 100644
+--- a/eval/eval_twam_ee_cl.py
++++ b/eval/eval_twam_ee_cl.py
+@@ -288,10 +288,7 @@ def eval_policy(task, expert_check, start_seed, max_seed, test_total_num, instru
+         try:
+             task.reset(seed=seed, instructions=instructions[instruciton_type])
+             task.mean_steps = task.cfg.step_lim
+-            try:
+-                client.infer(dict(reset=True, prompt=args_cli.prompt))   # = policy.reset()
+-            except Exception:
+-                pass
++            client.infer(dict(reset=True, prompt=args_cli.prompt))
+             globals()['_VTA_FIRST'] = True   # after each seed reset, chunk0 skips frame 0 again
+             while task.take_action_cnt < task.cfg.step_lim:
+                 observation = task._get_observations()
+diff --git a/eval/eval_twam_ee_dual_cl.py b/eval/eval_twam_ee_dual_cl.py
+index 63a878c..5d6c7e2 100644
+--- a/eval/eval_twam_ee_dual_cl.py
++++ b/eval/eval_twam_ee_dual_cl.py
+@@ -189,8 +189,7 @@ def eval_policy(task, expert_check, start_seed, max_seed, test_total_num, instru
+         try:
+             task.reset(seed=seed, instructions=instructions[instruciton_type])
+             task.mean_steps = task.cfg.step_lim
+-            try: client.infer(dict(reset=True, prompt=args_cli.prompt))
+-            except Exception: pass
++            client.infer(dict(reset=True, prompt=args_cli.prompt))
+             globals()['_VTA_FIRST'] = True   # reset: cold-seed flag (single tactile frame, no history to clear)
+             while task.take_action_cnt < task.cfg.step_lim:
+                 vta_eval(task, task._get_observations())
