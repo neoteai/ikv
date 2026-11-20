@@ -1,0 +1,6 @@
+{
+  "work_root": "${TASK_WORK_ROOT}",
+  "base_checkpoint": "${BASE_CHECKPOINT}",
+  "dino_model": "${DINO_MODEL}",
+  "task_reference_image": "${TASK_REFERENCE_IMAGE}"
+}

@@ -1,0 +1,33 @@
+{
+  "name": "dual_arx5",
+  "arms": 2,
+  "coordinate_frame": "world",
+  "position_unit": "m",
+  "action_representation": "absolute_eef_rot6d",
+  "quaternion_order": "wxyz",
+  "action_gripper": "open_ratio",
+  "state_gripper": "open_ratio",
+  "gripper_stroke_m": 0.078,
+  "gripper_joint_indices": [
+    6,
+    7
+  ],
+  "fps": 30,
+  "simulation_hz": 120,
+  "max_alignment_age_s": 0.1,
+  "cameras": {
+    "observation/head/rgb": "observation.images.top",
+    "observation/wrist/rgb": "observation.images.wrist_l",
+    "observation/wrist_b/rgb": "observation.images.wrist_r"
+  },
+  "tactile": {
+    "tactile/left_tactile/rgb": "observation.images.tactile_ll",
+    "tactile/right_tactile/rgb": "observation.images.tactile_lr",
+    "tactile/left_tactile_b/rgb": "observation.images.tactile_rl",
+    "tactile/right_tactile_b/rgb": "observation.images.tactile_rr"
+  },
+  "embodiment_paths": [
+    "embodiment",
+    "embodiment_b"
+  ]
+}

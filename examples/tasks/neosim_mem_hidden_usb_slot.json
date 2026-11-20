@@ -1,0 +1,15 @@
+{
+  "name": "neosim_mem_hidden_usb_slot",
+  "format": "neosim_hdf5",
+  "source": "${TASK_SOURCE}",
+  "prompt": "Remember which USB slot is highlighted. After the highlight disappears and the waiting period ends, insert the USB into that same slot.",
+  "seed": 42,
+  "action_labels": "next_observation",
+  "expected_episodes": 210,
+  "robot": "neosim/franka.json",
+  "runtime": "neosim/runtime.json",
+  "features": {
+    "ikv_capacity": 4096,
+    "tactile_semantic_backend": "dinov2"
+  }
+}

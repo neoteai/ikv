@@ -74,7 +74,7 @@ def load_task(path):
         )
     for owner, names in (
         (task, ("source",)),
-        (task["runtime"], ("work_root", "base_checkpoint", "model_path", "dino_model", "xpolicylab_root")),
+        (task["runtime"], ("work_root", "base_checkpoint", "model_path", "dino_model", "task_reference_image", "xpolicylab_root")),
     ):
         for key in names:
             if key in owner:

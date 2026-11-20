@@ -23,6 +23,8 @@ See the [installation guide](docs/INSTALL.md) for GPU dependencies and the [depl
 | 2 | Parallel scorer, first with supervised patch labels and then with executor feedback | [Supervised training](training/parallel_scorer/train.py) · [GRPO](training/parallel_scorer/train_rl.py) · [GRPO configuration](training/parallel_scorer/rl.example.yaml) |
 | 3 | N0-TWAM conditioned on selections from the frozen scorer | [Executor-guided training](training/executor_guided.py) |
 
+For NeoSim-MEM recordings, choose the matching [task configuration](examples/tasks/). Set `TASK_SOURCE` to the task recording directory and `TASK_WORK_ROOT` to the preparation output directory. Set `BASE_CHECKPOINT`, `DINO_MODEL` and `TASK_REFERENCE_IMAGE` to the executor checkpoint, visual encoder and task reference image paths.
+
 The [N0-TWAM package](n0_twam/) contains the executor. The [parallel scorer](training/parallel_scorer/) contains its encoders, ranking model and training objectives. [Other model IKV implementations](other_models_ikv/README.md) cover DM0.5, LingBot-VA, HWM-0 and VPP2.
 
 ## Evaluation

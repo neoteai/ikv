@@ -1,0 +1,15 @@
+{
+  "name": "neosim_mem_symbol_to_slot",
+  "format": "neosim_hdf5",
+  "source": "${TASK_SOURCE}",
+  "prompt": "Remember the symbol-to-slot bindings shown during the cue. After the delay, insert the USB into the slot corresponding to the query symbol.",
+  "seed": 42,
+  "action_labels": "next_observation",
+  "expected_episodes": 210,
+  "robot": "neosim/franka.json",
+  "runtime": "neosim/runtime.json",
+  "features": {
+    "ikv_capacity": 4096,
+    "tactile_semantic_backend": "dinov2"
+  }
+}

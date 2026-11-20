@@ -1,0 +1,15 @@
+{
+  "name": "neosim_mem_tactile_chip_selection",
+  "format": "neosim_hdf5",
+  "source": "${TASK_SOURCE}",
+  "prompt": "Probe the three chips by touch, remember their relative stiffness, and after the delay select and lift the softest chip.",
+  "seed": 42,
+  "action_labels": "next_observation",
+  "expected_episodes": 213,
+  "robot": "neosim/franka.json",
+  "runtime": "neosim/runtime.json",
+  "features": {
+    "ikv_capacity": 4096,
+    "tactile_semantic_backend": "dinov2"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "neosim_mem_arx5_multi_cup_handover",
+  "format": "neosim_hdf5",
+  "source": "${TASK_SOURCE}",
+  "prompt": "Lift each cup to compare its weight. Remember the heaviest cup, then hand it from arm A to arm B and place it on the plate.",
+  "seed": 42,
+  "action_labels": "next_observation",
+  "expected_episodes": 216,
+  "robot": "neosim/dual_arx5.json",
+  "runtime": "neosim/runtime.json",
+  "features": {
+    "ikv_capacity": 4096,
+    "tactile_semantic_backend": "dinov2"
+  }
+}
