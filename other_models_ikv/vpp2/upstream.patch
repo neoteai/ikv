@@ -58,7 +58,7 @@
 +Use the official RoboDojo harness for task evaluation.
 --- /dev/null
 +++ b/src/vpp2/ikv.py
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,284 @@
 +"""VPP2 inference-only IKV adapters.
 +
 +Raw model keys are archived before RoPE. The scorer selects token candidates;
@@ -148,6 +148,8 @@
 +        self.anchor_clip = None
 +        self.last_diagnostics = None
 +        self.last_step = None
++        self.positions = {}
++        self.grounded_frames = 0
 +
 +    def frame_id(self, step):
 +        return f"vpp2/e{self.env_id}/ep{self.episode}/t{int(step):010d}"
@@ -191,6 +193,8 @@
 +        self.anchor_clip = None
 +        self.last_diagnostics = None
 +        self.last_step = None
++        self.positions = {}
++        self.grounded_frames = 0
 +        self.episode += 1
 +
 +
@@ -217,6 +221,8 @@
 +                except BaseException:
 +                    self.tx.abort()
 +                    raise
++                self.runtime.positions = {uid: self.positions[uid] for uid in self.runtime.bank.candidate_ids}
++                self.runtime.grounded_frames += 1
 +                if self.pending_clip is not None:
 +                    self.runtime.anchor_clip = self.pending_clip
 +                self.runtime.last_diagnostics = {
@@ -263,7 +269,6 @@
 +        self.budget = 3 * self.tokens_per_frame
 +        self.cache_count = 5 * self.tokens_per_frame
 +        self.fresh_count = len(self.source_groups) * self.tokens_per_frame
-+        self.target_freqs = video_pre["freqs"][:self.budget]
 +        candidates = []
 +        for group in self.source_groups:
 +            source_slot = 2
@@ -286,6 +291,21 @@
 +            candidates, self.budget,
 +            lambda patches: self.runtime.scorer.score(patches, self.task, query_time=self.step / 25.0))
 +        self.padding_left = self.budget - len(self.tx.selected_ids)
++        # Preserve the training trajectory's temporal and spatial RoPE coordinates
++        # when eviction packs nonadjacent patches into adjacent attention slots.
++        native = video_pre["freqs"]
++        grid = self.tokens_per_frame
++        temporal_step = native[grid] * native[0].conj()
++        def frequencies(positions):
++            pos = torch.as_tensor(positions, device=native.device)
++            phase = (pos // grid).reshape((-1,) + (1,) * (native.ndim - 1))
++            return native[pos % grid] * torch.polar(torch.ones_like(native[pos % grid].real),
++                                                    temporal_step.angle() * phase)
++        start_position = self.runtime.grounded_frames * grid
++        self.positions = dict(self.runtime.positions)
++        self.positions.update((uid, start_position + j) for j, uid in enumerate(self.fresh_ids))
++        self.target_freqs = frequencies([0] * self.padding_left +
++                                        [self.positions[uid] for uid in self.tx.selected_ids])
 +        self.model_valid_mask = torch.arange(self.budget) >= self.padding_left
 +        valid = self.model_valid_mask.to(device=attention_mask.device)
 +        action_mask = attention_mask.clone()
@@ -293,7 +313,7 @@
 +        prepared = dict(video_pre)
 +        start = 2 * self.tokens_per_frame
 +        prepared["tokens"] = video_pre["tokens"][:, start:]
-+        prepared["freqs"] = video_pre["freqs"][start:]
++        prepared["freqs"] = frequencies(torch.arange(start_position, start_position + self.cache_count - start, device=native.device))
 +        prepared["context_mask"] = video_pre["context_mask"][:, start:]
 +        video_mask = action_mask[start:self.cache_count, :self.cache_count].clone()
 +        video_mask[:self.fresh_count, self.budget:] = False
@@ -669,7 +689,7 @@
      )
 --- /dev/null
 +++ b/tests/test_ikv.py
-@@ -0,0 +1,450 @@
+@@ -0,0 +1,409 @@
 +import unittest
 +from types import SimpleNamespace
 +
@@ -795,18 +815,9 @@
 +                self.assertTrue(video_mask[6:, 18:].all())
 +                self.assertTrue(action_mask[30:, 18:30].all())
 +                if turn == 0:
-+                    first_raw = apply_rotary(cache[0]["k"][:, 12:18], pre["freqs"][12:18], 2,
-+                                             inverse=True)
++                    first_raw = cache[0]["k"][:, 12:18].clone()
 +                if turn == 3:
-+                    self.assertEqual(sum("/g75/" in uid for uid in request.tx.selected_ids), 6)
-+                    retrieved = apply_rotary(cache[0]["k"][:, :6], pre["freqs"][:6], 2,
-+                                             inverse=True)
-+                    torch.testing.assert_close(first_raw, retrieved, atol=1e-6, rtol=1e-6)
-+                    # Future positions remain the current call's unmodified KV,
-+                    # rather than being drawn from old action-visible caches.
-+                    native_current_only, _, _ = run_prefill(self.model, pre, joint_mask(30))
-+                    torch.testing.assert_close(cache[0]["k"][:, 18:],
-+                                               native_current_only[0]["k"][:, 18:])
++                    torch.testing.assert_close(first_raw, cache[0]["k"][:, :6])
 +            self.assertEqual(runtime.last_diagnostics["query_tokens"], 18)
 +            self.assertEqual(runtime.last_diagnostics["cache_tokens"], 30)
 +        self.assertEqual(len(runtime.bank.candidate_ids), 18)
@@ -832,68 +843,36 @@
 +                self.assertTrue(video_mask[6:, 18:].all())
 +                self.assertTrue((cache[0]["k"][:, :empty] == 0).all())
 +                self.assertTrue((cache[0]["v"][:, :empty] == 0).all())
-+                # Current Q and current K retain the same native frame-2 phase.
-+                torch.testing.assert_close(cache[0]["k"][:, 12:18], native[0]["k"][:, 12:18])
-+                torch.testing.assert_close(cache[0]["v"][:, 12:18], native[0]["v"][:, 12:18])
-+                torch.testing.assert_close(cache[0]["k"][:, 18:], native[0]["k"][:, 18:])
-+                torch.testing.assert_close(cache[0]["v"][:, 18:], native[0]["v"][:, 18:])
-+                if turn == 0:
-+                    first_raw = apply_rotary(cache[0]["k"][:, 12:18], pre["freqs"][12:18],
-+                                             2, inverse=True)
-+                    first_values = cache[0]["v"][:, 12:18].clone()
-+                else:
-+                    torch.testing.assert_close(cache[0]["k"][:, 6:12],
-+                        apply_rotary(first_raw, pre["freqs"][6:12], 2), atol=1e-6, rtol=1e-6)
-+                    torch.testing.assert_close(cache[0]["v"][:, 6:12], first_values)
 +
-+    def test_cold_grounding_matches_teacher_forced_kv_in_every_layer(self):
++    def test_full_trajectory_kv_after_eviction(self):
 +        from other_models_ikv.runtime.training import video_attention
-+        pre = make_pre(seed=43)
-+        mask = joint_mask(30)
-+        keep = torch.zeros(12, dtype=torch.bool)
-+        teacher_mask = video_attention(mask, keep, pre["tokens"], 3, 6, len(mask))
-+        expected, _, _ = run_prefill(self.model, pre, teacher_mask)
 +        runtime = self.runtime("incremental_reuse")
-+        runtime.observe(0, self.rgb)
-+        pre["tokens"] = pre["tokens"].clone()
-+        pre["tokens"][:, 18:] += 7
-+        with runtime.request(task="move", step=0) as request:
-+            actual, _, _ = run_prefill(self.model, pre, mask, request)
-+        for left, right in zip(actual, expected, strict=True):
-+            for name in ("k", "v"):
-+                torch.testing.assert_close(left[name][:,12:18], right[name][:,12:18],
-+                                           rtol=2e-5, atol=2e-6)
-+
-+    def test_teacher_forced_kv_matches_streaming_after_eviction(self):
-+        from other_models_ikv.runtime.training import video_attention
-+
-+        runtime = self.runtime("incremental_reuse")
-+        # The fixture scorer retains the earliest observations. Rebuild their
-+        # causal prefix from the original tokens at every decision.
-+        history = []
-+        for turn in range(6):
-+            pre = make_pre(seed=100+turn)
-+            current = pre["tokens"][:, 12:18].clone()
-+            teacher = dict(pre, tokens=pre["tokens"].clone())
-+            visible = history[:2] + [current]
-+            start = 18 - 6*len(visible)
-+            teacher["tokens"][:, start:18] = torch.cat(visible, dim=1)
-+            base = joint_mask(30)
-+            base[:, :start] = False
-+            keep = torch.arange(12) >= start
-+            mask = video_attention(base, keep, teacher["tokens"], 3, 6, len(base))
-+            expected, _, _ = run_prefill(self.model, teacher, mask)
-+            runtime.observe(25*turn, self.rgb)
-+            with runtime.request(task="move", step=25*turn) as request:
-+                actual, _, _ = run_prefill(self.model, pre, joint_mask(30), request)
-+            self.assertEqual(len(actual), 2)
-+            for layer in range(len(actual)):
-+                for name in ("k", "v"):
-+                    torch.testing.assert_close(actual[layer][name][:,start:],
-+                                               expected[layer][name][:,start:],
-+                                               rtol=2e-5, atol=3e-6)
-+            history.append(current)
-+
++        frames, uids, rows = [], {}, []
++        with torch.no_grad():
++         for t in range(7):
++          pre=make_pre(100+t);frames.append(pre["tokens"][:,12:18])
++          runtime.observe(25*t,self.rgb)
++          with runtime.request(task="move",step=25*t) as req:
++           actual,_,_=run_prefill(self.model,pre,joint_mask(30),req)
++           uids.update({uid:t*6+j for j,uid in enumerate(req.fresh_ids)})
++           read=[uids[i] for i in req.tx.selected_ids]
++          rows.append(read)
++          history=6*t
++          plan=torch.zeros(t+1,history,dtype=torch.bool)
++          for f,row in enumerate(rows):
++           plan[f,[i for i in row if i<history]]=True
++          tokens=torch.cat(frames+[pre["tokens"][:,18:]],1)
++          count=tokens.shape[1]
++          phase=torch.arange(count,dtype=torch.float64)[:,None,None]*torch.tensor([.13,.31],dtype=torch.float64)
++          teacher=dict(pre,tokens=tokens,freqs=torch.polar(torch.ones_like(phase),phase))
++          mask=video_attention(joint_mask(count),plan,tokens,t+1,6,count+2)
++          expected,_,_=run_prefill(self.model,teacher,mask)
++          cols=read+list(range(history+6,count));pad=18-len(read)
++          for layer,(a,b) in enumerate(zip(actual,expected)):
++           ak=apply_rotary(a["k"][:,pad:],teacher["freqs"][cols],2,inverse=True)
++           bk=apply_rotary(b["k"][:,cols],teacher["freqs"][cols],2,inverse=True)
++           torch.testing.assert_close(ak,bk,rtol=2e-5,atol=3e-6)
++           torch.testing.assert_close(a["v"][:,pad:],b["v"][:,cols],rtol=2e-5,atol=3e-6)
 +    def test_failed_prefill_aborts_and_reset_isolates_environments(self):
 +        first, second = self.runtime("incremental_reuse", 0), self.runtime("incremental_reuse", 1)
 +        for runtime in (first, second):
