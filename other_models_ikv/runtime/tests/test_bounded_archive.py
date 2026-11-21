@@ -116,7 +116,11 @@ def test_vpp2_historical_kv_cannot_see_future_or_final_evictions():
 
     tokens = torch.zeros(1, 10, 8)
     keep = torch.tensor([False, True, True, False])
-    mask = video_attention(None, keep, tokens, 3, 2, 12)
+    import pytest
+    with pytest.raises(ValueError, match="one archive read per observed frame"):
+        video_attention(None, keep, tokens, 3, 2, 12)
+    plan = torch.stack((torch.tensor([True, True, False, False]), torch.ones_like(keep), keep))
+    mask = video_attention(None, plan, tokens, 3, 2, 12)
     # Two early frames reconstruct their own observed prefix. The third reads
     # the chosen history and itself. The noisy targets retain the final keep.
     for start, expected in [(0,[0,1]), (2,[0,1,2,3]), (4,[1,2,4,5])]:

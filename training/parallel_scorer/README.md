@@ -1,6 +1,6 @@
 # Parallel IKV scorer
 
-The scorer ranks historical RGB and tactile patches for N0-TWAM. Frozen Qwen3.5-0.8B encoders produce an 8 × 8 feature grid per sensor image and embeddings for the task instruction. The 10M-parameter scorer attends jointly to the current observation and history, conditions on the instruction, and predicts one logit per patch. Visual and tactile history have separate retrieval budgets.
+The scorer ranks historical RGB and tactile patches for N0-TWAM. Frozen Qwen3.5-0.8B encoders produce an 8 × 8 feature grid per sensor image and embeddings for the task instruction. The 10M-parameter scorer conditions on the instruction and predicts one logit per candidate patch. During GRPO and online inference, the pre-execution call scores the patches still in the archive. Their indices select historical KV after reserving slots for the incoming observation. After execution, the scorer ranks the previous archive together with newly observed patches to choose which KV to retain for the next step. Visual and tactile history have separate retrieval budgets.
 
 ## Supervised training
 

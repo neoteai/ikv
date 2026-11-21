@@ -97,15 +97,13 @@ def video_attention(mask, keep, tokens, condition_frames, tokens_per_frame, tota
     """Restrict history key columns; keep current, target and action slots intact."""
     keep = torch.as_tensor(keep, device=tokens.device)
     history = (condition_frames - 1) * tokens_per_frame
-    plan = None
     if keep.ndim == 3 and keep.shape[0] == 1:
         keep = keep[0]
-    if keep.shape == (condition_frames, history):
-        plan, keep = keep, keep[-1]
-    if tokens.shape[0] != 1 or keep.dtype != torch.bool or keep.numel() != history:
-        raise ValueError("Expected one example with one boolean per historical video token")
+    if tokens.shape[0] != 1 or keep.dtype != torch.bool or keep.shape != (condition_frames, history):
+        raise ValueError("Expected one archive read per observed frame in native patch order")
+    plan = keep
     visible = torch.ones(total_tokens, device=tokens.device, dtype=torch.bool)
-    visible[:history] = keep.reshape(-1)
+    visible[:history] = plan[-1]
     base = (torch.ones((total_tokens, total_tokens), dtype=torch.bool, device=tokens.device)
             if mask is None else mask)
     result = base & visible[None, :]
@@ -115,8 +113,7 @@ def video_attention(mask, keep, tokens, condition_frames, tokens_per_frame, tota
     if history:
         frame = torch.arange(history, device=tokens.device) // tokens_per_frame
         result[:history, :history] = base[:history, :history] & (frame[:, None] >= frame[None, :])
-        if plan is not None:
-            result[:history, :history] &= plan[:-1][frame]
+        result[:history, :history] &= plan[:-1][frame]
         result[:history, history:] = False
     result[history:observed, observed:] = False
     return result
