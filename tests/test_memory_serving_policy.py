@@ -80,3 +80,38 @@ def test_scorer_read_rejects_unobserved_or_malformed_cells():
     observed[0] = 1
     with pytest.raises(ValueError, match="observed prefix"):
         policy.plan(mask, 384, rows(2, 2, 0))
+
+
+def test_post_grounding_can_restore_previously_unread_kv_in_all_layers():
+    from types import SimpleNamespace
+    from n0_twam.models.mot import SharedSelfAttention
+    policy = FrozenMemoryRetention("cpu", lambda n, cells: -torch.tensor(cells).float(),
+                                   (384, 12), observed_prefix=lambda: 3)
+    layers = []
+    for _ in range(2):
+        cache = dict(k=torch.zeros(1,396,1), v=torch.zeros(1,396,1),
+                     mask=torch.zeros(396,dtype=torch.bool), id=torch.full((396,),-1),
+                     is_pred=torch.zeros(396,dtype=torch.bool))
+        layers.append(SimpleNamespace(attn_caches={"obs":cache},
+                      _snapshot_cache_slots=SharedSelfAttention._snapshot_cache_slots))
+    for frame in range(3):
+        incoming = rows(frame, 1, 0)
+        old = layers[0].attn_caches["obs"]["mask"].clone()
+        slots, victims = policy.plan(old, 192, incoming)
+        saved = policy.capture_evicted(layers, "obs", victims)
+        ids = native_ids(incoming)
+        for layer, attn in enumerate(layers):
+            cache = attn.attn_caches["obs"]
+            cache["mask"][victims] = False
+            cache["mask"][slots] = True
+            cache["id"][slots] = frame
+            cache["k"][0,slots,0] = ids.float() + layer
+            cache["v"][0,slots,0] = ids.float() + 10 + layer
+        policy.commit(slots, incoming, old)
+        policy.retain_observed(layers, "obs", incoming, saved, [])
+    for layer, attn in enumerate(layers):
+        cache = attn.attn_caches["obs"]
+        ids = policy.data["memory_id"][cache["mask"]]
+        assert ids.sort().values.tolist() == list(range(0, 768, 2))
+        torch.testing.assert_close(cache["k"][0,cache["mask"],0], ids.float()+layer)
+        torch.testing.assert_close(cache["v"][0,cache["mask"],0], ids.float()+10+layer)

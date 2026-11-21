@@ -1016,6 +1016,7 @@ class MoTBackbone(nn.Module):
             policy = None
         cache_plan = None
         measurements = []
+        evicted = None
         policy_before = None
         old_mask = None
         rows = None
@@ -1058,6 +1059,9 @@ class MoTBackbone(nn.Module):
                     raise
             else:
                 cache_plan = policy.plan(old_mask, len(positions), rows)
+                if (update_cache == 2 and hasattr(policy, "retain_observed")
+                        and (rows["kind"] == 0).all() and rows["observation_flag"].all()):
+                    evicted = policy.capture_evicted(self.shared_attn, cache_name, cache_plan[1])
 
         # Preflight above is read-only and must not leave an open transaction
         # when metadata validation fails.
@@ -1185,6 +1189,8 @@ class MoTBackbone(nn.Module):
             if policy is not None and update_cache:
                 policy.commit(cache_plan[0], rows, old_mask)
                 policy.add_usage(measurements)
+                if evicted is not None:
+                    policy.retain_observed(self.shared_attn, cache_name, rows, evicted, cache_entries)
                 if content_observations is not None and policy.config.version == 2:
                     policy.observe_dense(*content_observations)
                 if getattr(policy, "archive", None) is not None:

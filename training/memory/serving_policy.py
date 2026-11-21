@@ -61,25 +61,66 @@ class FrozenMemoryRetention(MultimodalKVRetention):
             observed = self.observed_prefix()
             if type(observed) is not int or not 0 < prefix <= observed:
                 raise ValueError("Incoming RGB exceeds the available observed prefix")
-            # Native spatial order is row/camera/column. The scorer addresses
-            # each camera's 8x8 grid contiguously within the observation.
-            patches = current[video] // 2
-            frames, slots = patches // 192, patches % 192
-            if (frames >= prefix).any():
-                raise ValueError("Cannot score target/future RGB")
-            cells = frames*192 + (slots % 24 // 8)*64 + (slots // 24)*8 + slots % 8
-            ordered, order = cells.sort()
-            value = self.score_cells(prefix, ordered.tolist())
-            logits = torch.as_tensor(value, device=self.device, dtype=torch.float32)
-            if logits.shape != ordered.shape or not torch.isfinite(logits).all():
-                raise ValueError("Frozen scorer returned malformed resident scores")
-            scores[video] = logits[order.argsort()]
+            scores[video] = self.patch_scores(prefix, current[video])
         kept=evict(current,kinds,scores,incoming,tuple(int(v) for v in self.budgets[:2]))
         victims=live[~torch.isin(current,kept)]
         remaining=mask.clone();remaining[victims]=False
         slots=(~remaining).nonzero().flatten()[:count]
         if len(slots)!=count:raise ValueError("Native KV capacity mismatch")
         return slots,victims
+
+    def patch_scores(self, prefix, ids):
+        patches = ids // 2
+        frames, slots = patches // 192, patches % 192
+        if (frames >= prefix).any():
+            raise ValueError("Cannot score target/future RGB")
+        cells = frames*192 + (slots % 24 // 8)*64 + (slots // 24)*8 + slots % 8
+        ordered, order = cells.sort()
+        value = self.score_cells(prefix, ordered.tolist())
+        logits = torch.as_tensor(value, device=self.device, dtype=torch.float32)
+        if logits.shape != ordered.shape or not torch.isfinite(logits).all():
+            raise ValueError("Frozen scorer returned malformed resident scores")
+        return logits[order.argsort()]
+
+    def capture_evicted(self, attentions, name, victims):
+        metadata = {key: value[victims] for key, value in self.data.items()}
+        layers = [attn._snapshot_cache_slots(attn.attn_caches[name], victims) for attn in attentions]
+        return metadata, layers
+
+    def retain_observed(self, attentions, name, rows, evicted, journal):
+        metadata, layers = evicted
+        cache = attentions[0].attn_caches[name]
+        live = torch.where(cache["mask"] & (self.data["kind"] == 0))[0]
+        live_ids = self.data["memory_id"][live]
+        old_ids = metadata["memory_id"]
+        ids = torch.cat((live_ids, old_ids))
+        prefix = int(rows["world_time_id"].max()) + 1
+        if prefix > self.observed_prefix():
+            raise ValueError("Cannot retain unobserved RGB")
+        scores = self.patch_scores(prefix, ids)
+        order = ids.argsort()
+        keep = order[scores[order].argsort(descending=True, stable=True)[:self.budgets[0]]]
+        source = keep[keep >= len(live)] - len(live)
+        if not len(source):
+            return
+        dest = live[~torch.isin(live_ids, ids[keep])]
+        for attn, saved in zip(attentions, layers):
+            cache = attn.attn_caches[name]
+            journal.append((attn, name, attn._snapshot_cache_slots(cache, dest)))
+            for key in ("k", "v"):
+                cache[key][:, dest] = saved[key][:, source]
+            for key in ("id", "mask", "is_pred"):
+                cache[key][dest] = saved[key][source]
+            for key, value in (cache.get("semantic") or {}).items():
+                if saved["semantic"] is not None:
+                    value[dest] = saved["semantic"][key][source]
+                elif key == "valid":
+                    value[dest] = False
+        for key, value in metadata.items():
+            if value.shape[1:] == self.data[key].shape[1:]:
+                self.data[key][dest] = value[source]
+            else:
+                self.data[key][dest] = 0
 
     def commit(self,slots,rows,old_mask):
         ids=native_ids(rows)
