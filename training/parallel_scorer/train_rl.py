@@ -67,6 +67,19 @@ def partition_observation_slots(packet,index,modes,budgets):
     return torch.where(~current)[0], fixed, quotas
 
 
+def target_history(retained, modes, quotas, record, score):
+    """Read the committed archive again before inserting the noisy target patches."""
+    fps = record.get("scorer_bank", {}).get("fps", record.get("fps"))
+    time = record["target_raw_frame"] / float(fps)
+    values = score(retained, time).to(modes.device)
+    selected = []
+    for modality, quota in enumerate(quotas):
+        slots = torch.where(modes[retained] == modality)[0]
+        order = values[slots].argsort(descending=True, stable=True)
+        selected.append(retained[slots[order[:quota]]])
+    return torch.cat(selected)
+
+
 def native_scores(paths,maps):
     sizes=[int((m>=0).all(-1).sum()) for m in maps];offset=0;values=[]
     selected=torch.cat(paths).cpu()
@@ -110,6 +123,9 @@ def calibrate_reward(reward, rows, revision, cfg):
                 prepared["ikv_training"]["query_retained"] = commit_frame(
                     history, torch.where(times[:, 0] == packet["query_time"])[0], modes,
                     [budgets[0], budgets[2]], lambda ids, t: times[ids, 0], packet["query_time"])
+                prepared["ikv_training"]["target_history"] = target_history(
+                    prepared["ikv_training"]["query_retained"], modes, quotas, record,
+                    lambda ids, t: times[ids, 0])
                 selected = []
                 for modality, quota in enumerate(quotas):
                     pool = history[modes[history] == modality]
@@ -207,6 +223,9 @@ def main():
                     history, torch.where(times == packet["query_time"])[0], modes,
                     [budgets[0], budgets[2]], lambda ids, t: patch_logits(model, packet, index[ids], t),
                     packet["query_time"])
+                prepared["ikv_training"]["target_history"] = target_history(
+                    prepared["ikv_training"]["query_retained"], modes, quotas, r,
+                    lambda ids, t: patch_logits(model, packet, index[ids], t))
                 index=index[history];modes=modes[history].to(device)
                 with torch.no_grad():
                     z=patch_logits(model,packet,index,packet["query_time"])

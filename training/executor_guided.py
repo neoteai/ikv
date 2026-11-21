@@ -2,7 +2,7 @@
 import torch
 
 from training.parallel_scorer.archive import patch_logits, replay_history, commit_frame
-from training.parallel_scorer.train_rl import native_domain, native_scores, partition_observation_slots
+from training.parallel_scorer.train_rl import native_domain, native_scores, partition_observation_slots, target_history
 from training.qwen_scorer.grpo.fm import executor_query_loss
 
 
@@ -35,6 +35,9 @@ def guided_loss(trainer, executor, scorer, packet, record, prepared, budgets):
     selected, retained = select_native_history(scorer, packet, index, modes, budgets, execution)
     prepared["ikv_training"]["archive_execution"] = execution
     prepared["ikv_training"]["query_retained"] = retained
+    _, _, quotas = partition_observation_slots(packet, index, modes, [budgets[0], budgets[2]])
+    prepared["ikv_training"]["target_history"] = target_history(
+        retained, modes, quotas, record, lambda ids, t: patch_logits(scorer, packet, index[ids], t))
     video, tactile = native_scores(selected, maps)
     losses, _ = executor_query_loss(trainer, executor, prepared, video, budgets,
                                     tactile if len(tactile) else None)

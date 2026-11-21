@@ -176,7 +176,11 @@ def test_fm_archive_trace_matches_streamed_layer_keys_and_values():
     spec = dict(target_phase=6, video_scores=torch.tensor([0,0,0,0,1,1,0,0]), budgets=[2,22,0])
     memory = dict(layout=layout, splits=[8,8,4,4,0,0,0], rows=dict(world_time_id=phase.float()/2),
                   config=dict(capacity=24, compact_attention=True, scorer_query=spec, archive_execution=trace,
-                              query_retained=torch.tensor([0,1])))
+                              query_retained=torch.tensor([0,1]), target_history=torch.empty(0,dtype=torch.long)))
+    from n0_twam.models.scorer_support import apply_scorer_support
+    support = apply_scorer_support(None, memory, spec)["noisy"]
+    assert support[5, 8:10].all()  # Grounded action sees the committed archive.
+    assert not support[6:, 8:16].any()  # Incoming target occupies both RGB slots.
     hidden = torch.randn(1,24,4)
     text = torch.randn(1,3,4)
     ts, emb = torch.randn(1,24,6,4), torch.randn(1,24,4)

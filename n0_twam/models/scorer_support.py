@@ -64,7 +64,7 @@ def apply_scorer_support(plan, memory, spec):
                     raise ValueError("Current action patches exceed action capacity")
                 if room:
                     support[stage, action[-room:]] = True
-        support[target:, query_retained] = True
+        support[target:, native[memory["config"]["target_history"]]] = True
         action_history = torch.where(selected & (kind == 1))[0]
         support[target, action_history] = True
         action_count = (clean & (kind == 1) & (phase == target+1)).sum().item()
