@@ -8,7 +8,7 @@ from n0_twam.models.heuristic_score import heuristic_scores, sample_training_wei
 def select_history(scores, budget):
     """Budget counts historical slots after reserving the current observation."""
     scores = torch.as_tensor(scores)
-    if scores.ndim != 1 or not torch.isfinite(scores).all() or not 0 <= budget <= scores.numel():
+    if scores.ndim != 1 or not torch.isfinite(scores).all() or budget < 0:
         raise ValueError("Expected finite scores and a feasible native history budget")
     keep = torch.zeros_like(scores, dtype=torch.bool)
     keep[scores.argsort(descending=True, stable=True)[:budget]] = True
@@ -41,7 +41,7 @@ def scorer_history(scorer, arguments, history_rows, budget, *, weights=None, ret
     query = arguments["query_time"]
     if (cell_times >= query).any() or (cell_times != cell_times[:, :1]).any():
         raise ValueError("Each native slot must refer to one historical observation")
-    if not 0 <= budget <= len(rows):
+    if budget < 0:
         raise ValueError("Invalid historical patch budget")
     keep = torch.zeros(len(rows), dtype=torch.bool, device=device)
     if not len(rows):
@@ -77,7 +77,7 @@ def _history_selection(times, query, capacity, budget, score, return_plan):
 
 def heuristic_plan(budget, times, decision_time, *, return_plan=True, **metadata):
     times = torch.as_tensor(times)
-    if not 0 <= budget <= len(times):
+    if budget < 0:
         raise ValueError("Invalid historical patch budget")
     if not len(times):
         shape = (1, 0) if return_plan else (0,)

@@ -109,6 +109,13 @@ def test_executor_training_scores_only_resident_history():
     keep = scorer_history(model, packet, ids[:6, None], 1)
     assert model.calls == [[0, 1], [0, 1, 2, 3], [1, 2, 3, 4, 5], [3, 4, 5]]
     assert keep.nonzero().flatten().tolist() == [3]
+    for count in (0, 2, 4):
+        plan = scorer_history(model, packet, ids[:count, None], 12, return_plan=True)
+        assert plan.shape == (count // 2 + 1, count)
+        assert plan[-1].all()
+        for frame, read in enumerate(plan[:-1]):
+            assert torch.equal(read, ids[:count] < (frame + 1) * 2)
+
 
 
 def test_vpp2_historical_kv_cannot_see_future_or_final_evictions():
@@ -156,3 +163,13 @@ def test_dm05_heuristic_cannot_recover_an_evicted_patch(monkeypatch):
     # two-slot archive at t=16. The only eligible patches now are 1 and 2.
     assert training.heuristic_scores(**fields).argmax().item() == 0
     assert training.heuristic_history(1, **fields).tolist() == [False, False, True]
+
+def test_heuristic_uses_the_same_budget_during_warmup():
+    from other_models_ikv.runtime.training import heuristic_history
+
+    for count in (0, 2, 4):
+        times = torch.arange(count) // 2
+        zero = torch.zeros_like(times)
+        keep = heuristic_history(12, times=times, decision_time=2, is_visual=times >= 0,
+                                 contact_duration=zero, class_recency=zero, task_similarity=zero)
+        assert torch.equal(keep, torch.ones(count, dtype=torch.bool))
