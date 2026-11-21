@@ -4,7 +4,7 @@ import torch
 from .data import FIELDS
 
 
-def patch_logits(model, packet, cells, query_time):
+def patch_logits(model, packet, cells, query_time, weights=None):
     """Score only feature cells supporting eligible patch IDs, once per cell."""
     device = next(model.parameters()).device
     if not cells.numel():
@@ -16,7 +16,10 @@ def patch_logits(model, packet, cells, query_time):
         scores = model(**inputs, query_time=float(query_time)).float()
     if not torch.isfinite(scores).all():
         raise ValueError("Nonfinite scorer output")
-    return scores[inverse.to(device)].mean(-1)
+    mapped = scores[inverse.to(device)]
+    if weights is None:
+        return mapped.mean(-1)
+    return (mapped.double() * weights.to(device)).sum(-1)
 
 
 @torch.no_grad()

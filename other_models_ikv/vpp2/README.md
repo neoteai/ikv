@@ -66,3 +66,18 @@ Use the first stage's weight checkpoint from the same model architecture.
 The second command initializes the executor from those weights and starts a
 fresh optimizer. For multiple GPUs use the environment's Accelerate launcher
 with the same module and arguments.
+
+For T-shaped observations, order the scorer features by frame, camera (head,
+left wrist, right wrist), row and column of the 8×8 scorer grid. Generate
+the weighted mapping with the native latent patch height and width:
+
+```python
+from other_models_ikv.runtime.training import scorer_history
+from other_models_ikv.vpp2.dataset import tshape_history_map
+
+rows, weights = tshape_history_map(history_frames, patch_height, patch_width)
+keep = scorer_history(scorer, packet, rows, history_budget, weights=weights)
+```
+
+The weights account for patches crossing a camera boundary and for partial
+overlap with scorer cells within each camera.

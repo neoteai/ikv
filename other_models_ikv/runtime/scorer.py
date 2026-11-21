@@ -159,7 +159,7 @@ class ScorerBridge:
         return text
 
     @staticmethod
-    def _region_score(grid, box):
+    def region_weights(box):
         y0, x0, y1, x1 = box
         edges = torch.arange(9, dtype=torch.float64) / 8
         wy = (torch.minimum(edges[1:], torch.tensor(y1)) -
@@ -169,7 +169,11 @@ class ScorerBridge:
         weights = wy[:, None] * wx[None, :]
         if weights.sum() <= 0:
             raise ValueError("Region does not overlap the scorer grid")
-        return float((grid.double() * weights).sum() / weights.sum())
+        return weights / weights.sum()
+
+    @classmethod
+    def _region_score(cls, grid, box):
+        return float((grid.double() * cls.region_weights(box)).sum())
 
     @torch.inference_mode()
     def score(self, candidates, task, query_time, subtask="", memory=""):

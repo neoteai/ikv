@@ -21,7 +21,7 @@ def heuristic_history(budget, **metadata):
 
 
 @torch.no_grad()
-def scorer_history(scorer, arguments, history_rows, budget):
+def scorer_history(scorer, arguments, history_rows, budget, *, weights=None):
     """Replay a fixed native patch grid and return the current step's history mask."""
     from training.parallel_scorer.archive import patch_logits, replay_history
 
@@ -33,6 +33,11 @@ def scorer_history(scorer, arguments, history_rows, budget):
         raise ValueError("Expected a native-slot by scorer-cell integer map")
     if (rows < 0).any() or (rows >= len(arguments["features"])).any():
         raise ValueError("Invalid scorer cell index")
+    if weights is not None:
+        weights = torch.as_tensor(weights, device=device, dtype=torch.float64)
+        if (weights.shape != rows.shape or not torch.isfinite(weights).all()
+                or (weights < 0).any() or not torch.allclose(weights.sum(1), weights.new_ones(len(rows)))):
+            raise ValueError("Expected normalized nonnegative weights per native patch")
     cell_times = arguments["times"][rows]
     query = arguments["query_time"]
     if (cell_times >= query).any() or (cell_times != cell_times[:, :1]).any():
@@ -49,7 +54,7 @@ def scorer_history(scorer, arguments, history_rows, budget):
     capacity = budget + int(counts[0])
 
     def score(ids, time):
-        return patch_logits(scorer, arguments, rows[ids], time)
+        return patch_logits(scorer, arguments, rows[ids], time, None if weights is None else weights[ids])
 
     resident = replay_history(times, torch.zeros_like(times, dtype=torch.long),
                               query, [capacity], score)
