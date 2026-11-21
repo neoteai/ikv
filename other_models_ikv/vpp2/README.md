@@ -44,10 +44,10 @@ data:
 Each manifest lists one PyTorch packet path per line, relative to the manifest.
 Each packet contains an unbatched native training sample under `sample`,
 including its observed `condition_video` and normalized actions for joint
-training. For stage one, store the keyword arguments to `heuristic_history`
+training. For stage one, store the keyword arguments to `heuristic_plan`
 under `heuristic`; weights are resampled on each read. For stage two, set
 `stage: scorer` and store the boolean tensor produced by `scorer_history`
-under `scorer_keep`. Generate it for that exact observation prefix and patch
+under `scorer_plan`. Generate it for that exact observation prefix and patch
 layout before training. The trainer collates the samples and performs its
 usual forward, backward and optimizer update.
 
@@ -76,7 +76,7 @@ from other_models_ikv.runtime.training import scorer_history
 from other_models_ikv.vpp2.dataset import tshape_history_map
 
 rows, weights = tshape_history_map(history_frames, patch_height, patch_width)
-keep = scorer_history(scorer, packet, rows, history_budget, weights=weights)
+plan = scorer_history(scorer, packet, rows, history_budget, weights=weights, return_plan=True)
 ```
 
 The weights account for patches crossing a camera boundary and for partial

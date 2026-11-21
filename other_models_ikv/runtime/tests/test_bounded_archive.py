@@ -123,3 +123,18 @@ def test_vpp2_historical_kv_cannot_see_future_or_final_evictions():
         for row in mask[start:start+2]:
             assert row.nonzero().flatten().tolist() == expected
     assert mask[6].nonzero().flatten().tolist() == [1,2,*range(4,12)]
+
+
+def test_vpp2_reconstructs_each_sparse_read_before_the_final_query():
+    from other_models_ikv.runtime.training import heuristic_plan, video_attention
+
+    times = torch.arange(3).repeat_interleave(2)
+    zeros = torch.zeros_like(times)
+    plan = heuristic_plan(1, times, 3, is_visual=zeros, contact_duration=zeros,
+                          class_recency=zeros, task_similarity=zeros)
+    assert [r.nonzero().flatten().tolist() for r in plan] == [
+        [0, 1], [0, 2, 3], [2, 4, 5], [4]]
+    mask = video_attention(None, plan[None], torch.zeros(1, 10, 8), 4, 2, 10)
+    assert mask[4].nonzero().flatten().tolist() == [2, 4, 5]
+    assert mask[6].nonzero().flatten().tolist() == [4, 6, 7]
+    assert mask[8].nonzero().flatten().tolist() == [4, 6, 7, 8, 9]

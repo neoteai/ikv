@@ -1,5 +1,16 @@
 """Hydra dataset target for VPP2 training."""
-from other_models_ikv.runtime.dataset import HistoryDataset
+from other_models_ikv.runtime.dataset import HistoryDataset as PreparedDataset
+from other_models_ikv.runtime.training import heuristic_plan
+
+
+class HistoryDataset(PreparedDataset):
+    def __getitem__(self, index):
+        import torch
+        packet = torch.load(self.examples[index], map_location="cpu", weights_only=True)
+        plan = heuristic_plan(**packet["heuristic"]) if self.stage == "heuristic" else packet["scorer_plan"]
+        if plan.dtype != torch.bool or plan.ndim != 2:
+            raise ValueError("Expected one native patch selection row per observation")
+        return dict(packet["sample"], ikv_history_keep=plan)
 
 __all__ = ["HistoryDataset"]
 

@@ -21,9 +21,9 @@ def heuristic_history(budget, **metadata):
 
 
 @torch.no_grad()
-def scorer_history(scorer, arguments, history_rows, budget, *, weights=None):
+def scorer_history(scorer, arguments, history_rows, budget, *, weights=None, return_plan=False):
     """Replay a fixed native patch grid and return the current step's history mask."""
-    from training.parallel_scorer.archive import patch_logits, replay_history
+    from training.parallel_scorer.archive import patch_logits
 
     if scorer.training or any(p.requires_grad for p in scorer.parameters()):
         raise ValueError("Expected a frozen scorer in evaluation mode")
@@ -46,7 +46,7 @@ def scorer_history(scorer, arguments, history_rows, budget, *, weights=None):
         raise ValueError("Invalid historical patch budget")
     keep = torch.zeros(len(rows), dtype=torch.bool, device=device)
     if not len(rows):
-        return keep
+        return keep[None] if return_plan else keep
     times = cell_times[:, 0]
     counts = times.unique(return_counts=True)[1]
     if not counts.eq(counts[0]).all():
@@ -56,16 +56,50 @@ def scorer_history(scorer, arguments, history_rows, budget, *, weights=None):
     def score(ids, time):
         return patch_logits(scorer, arguments, rows[ids], time, None if weights is None else weights[ids])
 
+    return _history_selection(times, query, capacity, budget, score, return_plan)
+
+
+def _history_selection(times, query, capacity, budget, score, return_plan):
+    from training.parallel_scorer.archive import replay_history
+
+    execution = [] if return_plan else None
     resident = replay_history(times, torch.zeros_like(times, dtype=torch.long),
-                              query, [capacity], score)
-    keep[resident] = select_history(score(resident, query), budget).to(keep.device)
-    return keep
+                              query, [capacity], score, execution)
+    keep = torch.zeros_like(times, dtype=torch.bool)
+    keep[resident] = select_history(score(resident, query), budget).to(times.device)
+    if not return_plan:
+        return keep
+    plan = keep.new_zeros(len(execution) + 1, len(times))
+    for frame, (read, _) in enumerate(execution):
+        plan[frame, read] = True
+    plan[-1] = keep
+    return plan
+
+
+def heuristic_plan(budget, times, decision_time, **metadata):
+    times = torch.as_tensor(times)
+    if not len(times):
+        return torch.zeros(1, 0, dtype=torch.bool)
+    counts = times.unique(return_counts=True)[1]
+    if not counts.eq(counts[0]).all() or not times.eq(times.sort().values).all() or (times >= decision_time).any():
+        raise ValueError("Expected chronological history with a fixed grid per observation")
+    weights = sample_training_weights(device=times.device)
+    fields = {k: torch.as_tensor(v, device=times.device) for k, v in metadata.items()}
+    def score(ids, time):
+        return heuristic_scores(times[ids], time, weights=weights,
+                                **{k: v[ids] for k, v in fields.items()})
+    return _history_selection(times, decision_time, budget + int(counts[0]), budget, score, True)
 
 
 def video_attention(mask, keep, tokens, condition_frames, tokens_per_frame, total_tokens):
     """Restrict history key columns; keep current, target and action slots intact."""
     keep = torch.as_tensor(keep, device=tokens.device)
     history = (condition_frames - 1) * tokens_per_frame
+    plan = None
+    if keep.ndim == 3 and keep.shape[0] == 1:
+        keep = keep[0]
+    if keep.shape == (condition_frames, history):
+        plan, keep = keep, keep[-1]
     if tokens.shape[0] != 1 or keep.dtype != torch.bool or keep.numel() != history:
         raise ValueError("Expected one example with one boolean per historical video token")
     visible = torch.ones(total_tokens, device=tokens.device, dtype=torch.bool)
@@ -79,6 +113,8 @@ def video_attention(mask, keep, tokens, condition_frames, tokens_per_frame, tota
     if history:
         frame = torch.arange(history, device=tokens.device) // tokens_per_frame
         result[:history, :history] = base[:history, :history] & (frame[:, None] >= frame[None, :])
+        if plan is not None:
+            result[:history, :history] &= plan[:-1][frame]
         result[:history, history:] = False
     result[history:observed, observed:] = False
     return result
