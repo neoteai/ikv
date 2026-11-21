@@ -180,7 +180,7 @@
 +                images = self.anchor[1]
 +            if images is None:
 +                raise RuntimeError(f"Missing raw scorer observation at step {source_step}")
-+            self.scorer.register_frame(self.frame_id(source_step), source_step / 25.0, images)
++            self.scorer.register_frame(self.frame_id(source_step), source_step / 25.0, images, resident=self.bank.candidates)
 +        return VPP2IKVRequest(self, str(task), int(step), source_groups, anchor_image)
 +
 +    def reset(self):
@@ -686,7 +686,7 @@
 +        self.frames = {}
 +        self.calls = 0
 +
-+    def register_frame(self, frame_id, timestamp, images):
++    def register_frame(self, frame_id, timestamp, images, *, resident=None):
 +        self.frames[frame_id] = (timestamp, images)
 +
 +    def score(self, candidates, task, query_time, subtask="", memory=""):

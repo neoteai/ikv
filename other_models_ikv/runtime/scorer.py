@@ -95,7 +95,7 @@ class ScorerBridge:
         return tuple(sorted(self._frame_times, key=lambda f: (self._frame_times[f], f)))
 
     @torch.inference_mode()
-    def register_frame(self, frame_id, timestamp, images):
+    def register_frame(self, frame_id, timestamp, images, *, resident=None):
         if not isinstance(frame_id, str) or not frame_id:
             raise ValueError("frame_id must be a nonempty string")
         timestamp = float(timestamp)
@@ -128,14 +128,23 @@ class ScorerBridge:
                 raise ValueError("Scorer encoder must emit a feature matrix")
             if features.shape[0] != len(pending) * 64 or not torch.isfinite(features).all().item():
                 raise ValueError("Scorer encoder must emit 64 finite patches per image")
-            features = features.detach().cpu().reshape(len(pending), 64, -1).clone()
+            features = features.detach().cpu().reshape(len(pending), 64, -1)
             if self._frames and next(iter(self._frames.values())).features.shape[-1] != features.shape[-1]:
                 raise ValueError("Scorer feature width changed")
-            additions = {key: _Frame(timestamp, digest, shape, feature)
+            additions = {key: _Frame(timestamp, digest, shape, feature.clone())
                          for (key, digest, shape, _), feature in zip(pending, features)}
             self._frames.update(additions)
             self.encoded_images += len(pending)
         self._frame_times[frame_id] = timestamp
+        if resident is not None:
+            # Preserve the incoming frame for retries and every image needed by
+            # a committed patch, including patches supported by multiple cameras.
+            live = {(region.frame_id, region.sensor) for patch in resident for region in patch.regions}
+            live.update((frame_id, sensor) for sensor in images)
+            self._frames = {key: value for key, value in self._frames.items() if key in live}
+            frame_ids = {key[0] for key in self._frames}
+            self._frame_times = {key: value for key, value in self._frame_times.items() if key in frame_ids}
+
 
     @staticmethod
     def _condition(task, subtask, memory):

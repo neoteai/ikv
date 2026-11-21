@@ -225,6 +225,15 @@ class ScorerReview(unittest.TestCase):
         self.runtime=FakeRuntime()
         self.bridge=ScorerBridge(encoder=self.encoder,runtime=self.runtime)
 
+    def test_registration_drops_features_without_resident_provenance(self):
+        resident = [candidate("native", 0, frame="anchor", sensor=1)]
+        self.bridge.register_frame("anchor", 0, {0: rgb(10), 1: rgb(20)})
+        for step in range(1, 12):
+            self.bridge.register_frame(str(step), step, {0: rgb(30)}, resident=resident)
+            self.assertEqual(set(self.bridge._frames), {("anchor", 1), (str(step), 0)})
+            self.assertEqual(self.bridge.registered_frames, ("anchor", str(step)))
+        self.assertEqual(set(self.bridge.score(resident, "pick", 11)), {"native"})
+
     def test_identical_frames_encode_once_and_mutated_identity_is_rejected(self):
         self.bridge.register_frame("f",1,{0:rgb(10),1:rgb(20)})
         self.bridge.register_frame("f",1,{0:rgb(10),1:rgb(20)})

@@ -314,7 +314,7 @@ index 0000000..db82a9f
 +            raise ValueError("Expected one distinct scorer sensor ID per native camera")
 +        if not isinstance(task, str) or not task.strip():
 +            raise ValueError("A task instruction is required for learned selection")
-+        self.scorer.register_frame(frame_id, timestamp, dict(zip(sensor_ids, images)))
++        self.scorer.register_frame(frame_id, timestamp, dict(zip(sensor_ids, images)), resident=self.archive.candidates)
 +        candidates = []
 +        for sensor in sensor_ids:
 +            for row in range(side):
