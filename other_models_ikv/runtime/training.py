@@ -65,6 +65,15 @@ def video_attention(mask, keep, tokens, condition_frames, tokens_per_frame, tota
         raise ValueError("Expected one example with one boolean per historical video token")
     visible = torch.ones(total_tokens, device=tokens.device, dtype=torch.bool)
     visible[:history] = keep.reshape(-1)
-    if mask is None:
-        return visible.expand(total_tokens, -1)
-    return mask & visible
+    base = (torch.ones((total_tokens, total_tokens), dtype=torch.bool, device=tokens.device)
+            if mask is None else mask)
+    result = base & visible[None, :]
+    observed = history + tokens_per_frame
+    # Earlier native KV was computed when that frame arrived. Its inputs
+    # cannot depend on a later keep decision or on a future denoising target.
+    if history:
+        frame = torch.arange(history, device=tokens.device) // tokens_per_frame
+        result[:history, :history] = base[:history, :history] & (frame[:, None] >= frame[None, :])
+        result[:history, history:] = False
+    result[history:observed, observed:] = False
+    return result

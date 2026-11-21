@@ -109,3 +109,17 @@ def test_executor_training_scores_only_resident_history():
     keep = scorer_history(model, packet, ids[:6, None], 1)
     assert model.calls == [[0, 1], [0, 1, 2, 3], [1, 2, 3, 4, 5], [3, 4, 5]]
     assert keep.nonzero().flatten().tolist() == [3]
+
+
+def test_vpp2_historical_kv_cannot_see_future_or_final_evictions():
+    from other_models_ikv.runtime.training import video_attention
+
+    tokens = torch.zeros(1, 10, 8)
+    keep = torch.tensor([False, True, True, False])
+    mask = video_attention(None, keep, tokens, 3, 2, 12)
+    # Two early frames reconstruct their own observed prefix. The third reads
+    # the chosen history and itself. The noisy targets retain the final keep.
+    for start, expected in [(0,[0,1]), (2,[0,1,2,3]), (4,[1,2,4,5])]:
+        for row in mask[start:start+2]:
+            assert row.nonzero().flatten().tolist() == expected
+    assert mask[6].nonzero().flatten().tolist() == [1,2,*range(4,12)]
