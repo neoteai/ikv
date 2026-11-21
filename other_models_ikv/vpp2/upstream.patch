@@ -669,7 +669,7 @@
      )
 --- /dev/null
 +++ b/tests/test_ikv.py
-@@ -0,0 +1,420 @@
+@@ -0,0 +1,450 @@
 +import unittest
 +from types import SimpleNamespace
 +
@@ -863,6 +863,36 @@
 +            for name in ("k", "v"):
 +                torch.testing.assert_close(left[name][:,12:18], right[name][:,12:18],
 +                                           rtol=2e-5, atol=2e-6)
++
++    def test_teacher_forced_kv_matches_streaming_after_eviction(self):
++        from other_models_ikv.runtime.training import video_attention
++
++        runtime = self.runtime("incremental_reuse")
++        # The fixture scorer retains the earliest observations. Rebuild their
++        # causal prefix from the original tokens at every decision.
++        history = []
++        for turn in range(6):
++            pre = make_pre(seed=100+turn)
++            current = pre["tokens"][:, 12:18].clone()
++            teacher = dict(pre, tokens=pre["tokens"].clone())
++            visible = history[:2] + [current]
++            start = 18 - 6*len(visible)
++            teacher["tokens"][:, start:18] = torch.cat(visible, dim=1)
++            base = joint_mask(30)
++            base[:, :start] = False
++            keep = torch.arange(12) >= start
++            mask = video_attention(base, keep, teacher["tokens"], 3, 6, len(base))
++            expected, _, _ = run_prefill(self.model, teacher, mask)
++            runtime.observe(25*turn, self.rgb)
++            with runtime.request(task="move", step=25*turn) as request:
++                actual, _, _ = run_prefill(self.model, pre, joint_mask(30), request)
++            self.assertEqual(len(actual), 2)
++            for layer in range(len(actual)):
++                for name in ("k", "v"):
++                    torch.testing.assert_close(actual[layer][name][:,start:],
++                                               expected[layer][name][:,start:],
++                                               rtol=2e-5, atol=3e-6)
++            history.append(current)
 +
 +    def test_failed_prefill_aborts_and_reset_isolates_environments(self):
 +        first, second = self.runtime("incremental_reuse", 0), self.runtime("incremental_reuse", 1)
