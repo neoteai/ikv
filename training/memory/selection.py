@@ -6,7 +6,7 @@ labels, targets or future RGB are accepted here.
 """
 import torch
 
-VERSION = "memory-causal-evict-v3"
+VERSION = "memory-causal-evict-v4"
 
 
 def scorer_to_native(values):
@@ -87,26 +87,12 @@ def replay(frames, score_prefix, budgets=(3584, 512), video_per_frame=192, actio
     return plan
 
 
-ARCHIVE_VERSION = "native-observation-archive-v1"
-
-
-def select_observed_video(prefix, video_per_frame, video_budget, score_prefix):
-    count = prefix*video_per_frame
-    history_end = max(0,count-video_per_frame)
-    current = torch.arange(history_end,count)
-    quota = video_budget-len(current)
-    history = torch.arange(history_end)
-    if len(history) > quota:
-        scores = torch.as_tensor(score_prefix(prefix)).flatten().float().cpu()
-        if len(scores) != count or not torch.isfinite(scores).all():
-            raise ValueError("Expected one finite score per observed native slot")
-        history = torch.argsort(scores[:history_end],descending=True,stable=True)[:quota].sort().values
-    return torch.cat((history,current))
+ARCHIVE_VERSION = "native-observation-archive-v2"
 
 
 def archive_replay(frames, score_prefix, budgets=(3584,512), video_per_frame=192,
                    action_per_frame=12, chunk_size=2):
-    """Select from all observed frames; action history remains a sliding window."""
+    """Replay bounded reads and post-grounding writes in native patch order."""
     if min(frames, video_per_frame, action_per_frame, chunk_size) < 1 or len(budgets) != 2:
         raise ValueError("Expected positive native geometry and separate video/action budgets")
     video_budget, action_budget = budgets
@@ -115,9 +101,23 @@ def archive_replay(frames, score_prefix, budgets=(3584,512), video_per_frame=192
     stages = 2*((frames+chunk_size-1)//chunk_size)
     plan = torch.full((stages, sum(budgets)), -1, dtype=torch.long)
     action_base = frames*video_per_frame
+    resident = torch.empty(0, dtype=torch.long)
+
+    def rank(prefix, ids, count):
+        if not len(ids):
+            return ids
+        values = torch.as_tensor(score_prefix(prefix, ids)).float().cpu()
+        if values.shape != ids.shape or not torch.isfinite(values).all():
+            raise ValueError("Expected one finite score per candidate patch")
+        return ids[torch.argsort(values, descending=True, stable=True)[:count]].sort().values
+
     for group, prefix in enumerate(range(0, frames, chunk_size)):
         width = min(chunk_size, frames-prefix)
-        selected = select_observed_video(prefix, video_per_frame, video_budget, score_prefix)
+        fresh = torch.arange(prefix*video_per_frame, (prefix+width)*video_per_frame)
+        if len(fresh) > video_budget:
+            raise ValueError("Visual budget cannot hold the incoming chunk")
+        selected = rank(prefix, resident, video_budget-len(fresh))
+        resident = rank(prefix+width, torch.cat((resident, fresh)), video_budget)
         actions = torch.arange(max(0,prefix*action_per_frame-action_budget),prefix*action_per_frame)+action_base
         for kind in (0,1):
             visible = torch.cat((selected,actions))

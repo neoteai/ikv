@@ -32,6 +32,16 @@ class VideoLayout:
         grids = torch.as_tensor(scores).float().reshape(-1,8,3,8).transpose(1,2)
         return (grids.flatten(1) @ self.weights.T).flatten()
 
+    def score_patches(self, prefix, ids, score_cells):
+        """Project only overlapping scorer cells onto the requested native patches."""
+        native = torch.as_tensor(ids, dtype=torch.long)
+        frames, slots = native // len(self.cells), native % len(self.cells)
+        rows, cells = self.weights[slots].nonzero(as_tuple=True)
+        addresses, inverse = (frames[rows] * 192 + cells).unique(return_inverse=True)
+        logits = torch.as_tensor(score_cells(prefix, addresses.tolist()), dtype=torch.float32)
+        values = torch.zeros(len(ids))
+        return values.index_add_(0, rows, logits[inverse] * self.weights[slots[rows], cells])
+
     def regions(self, start, count):
         return [(Region(str(frame), sensor, tuple(box)),)
                 for frame in range(start, start+count) for sensor, *box in self.cells]

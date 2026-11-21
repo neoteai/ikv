@@ -42,6 +42,25 @@ class ObservedPrefix:
             self.frames.append(values.reshape(3,8,8,-1))
             self.digests.append(digest)
 
+    def score_cells(self, prefix, cells):
+        """Score frame/camera/row/column addresses from available observations."""
+        ids = torch.as_tensor(cells)
+        if (not 1 <= prefix <= len(self.frames) or ids.dtype != torch.long
+                or ids.ndim != 1 or not len(ids) or ids.min() < 0
+                or ids.max() >= prefix * 192 or len(ids.unique()) != len(ids)):
+            raise ValueError("Expected distinct observed scorer cells")
+        frames, offsets = ids // 192, ids % 192
+        features = torch.empty((len(ids), self.frames[0].shape[-1]), dtype=self.frames[0].dtype)
+        for frame in frames.unique().tolist():
+            selected = frames == frame
+            features[selected] = self.frames[frame].flatten(0, 2)[offsets[selected]]
+        return self.scorer.logits(dict(
+            features=features, text=self.text, times=frames.float()*self.step_seconds,
+            xy=torch.stack((offsets % 64 // 8, offsets % 8), dim=1).float()/7,
+            modalities=torch.zeros_like(ids), sensors=self.sensor_ids[offsets // 64],
+            query_time=(prefix-1)*self.step_seconds, ids=ids.tolist(),
+            encoder_revision=self.scorer.info["encoder_revision"])).cpu()
+
     def score_history(self,history_prefix,observed_prefix):
         """Condition on real observations; return only strictly historical candidates.
 
@@ -130,6 +149,8 @@ def main():
                     data=base64.b64decode(req["images"],validate=True)
                     images=np.load(io.BytesIO(data),allow_pickle=False)
                     sessions[sid].append(int(req["start"]),images);out=dict(frames=len(sessions[sid].frames))
+                elif op=="score_cells":
+                    out=dict(scores=sessions[sid].score_cells(int(req["prefix"]),req["cells"]).tolist())
                 elif op=="score_history":
                     out=dict(scores=sessions[sid].score_history(
                         int(req["history_prefix"]),int(req["observed_prefix"])).tolist())

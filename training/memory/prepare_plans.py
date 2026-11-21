@@ -81,14 +81,16 @@ def main():
                 root,episode,length,cameras,prompt,feature_revision,encoder_hashes,get_encoder,a.feature_root)
             frames=len(features)
             xy=torch.stack(torch.meshgrid(torch.arange(8),torch.arange(8),indexing="ij"),-1).reshape(-1,2)/7.
-            def score_prefix(n):
-                packet=dict(features=features[:n].reshape(n*192,-1),text=text,
-                    times=times[:n].repeat_interleave(192),xy=xy.repeat(n*3,1),
-                    modalities=torch.zeros(n*192,dtype=torch.long),
-                    sensors=torch.tensor(sensor_ids).repeat_interleave(64).repeat(n),
-                    query_time=float(times[n-1]),ids=list(range(n*192)),encoder_revision=revision)
-                scores=scorer.logits(packet).cpu()
-                return scorer_to_native(scores.reshape(n,3,8,8)).flatten()
+            def score_prefix(n, ids):
+                frame, slot = ids // 192, ids % 192
+                row, camera, column = slot // 24, slot % 24 // 8, slot % 8
+                cells = frame*192 + camera*64 + row*8 + column
+                order = cells.argsort()
+                packet = dict(features=features.reshape(frames*192,-1)[cells[order]], text=text,
+                    times=times[frame[order]], xy=xy[(row*8+column)[order]],
+                    modalities=torch.zeros_like(ids), sensors=torch.tensor(sensor_ids)[camera[order]],
+                    query_time=float(times[n-1]), ids=cells[order].tolist(), encoder_revision=revision)
+                return scorer.logits(packet).cpu()[order.argsort()]
             selected=archive_replay(frames,score_prefix)
             data=dict(version=VERSION,chunk_size=2,selected=selected,frame_ids=anchors,cameras=cameras,
                 budgets=binding["budgets"],scorer_sha256=binding["scorer_sha256"],

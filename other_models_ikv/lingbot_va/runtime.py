@@ -3,17 +3,16 @@ from contextlib import contextmanager
 import torch
 from other_models_ikv.runtime.archive import ArchiveBank
 from other_models_ikv.runtime.types import Candidate
-from training.memory.selection import select_observed_video
 
 
 class ObservedVideoCache:
-    def __init__(self, layers, patches_per_frame, budget, score_prefix):
+    def __init__(self, layers, patches_per_frame, budget, score_patches):
         if patches_per_frame < 1 or budget < patches_per_frame:
             raise ValueError("Visual budget must hold the current frame")
         self.bank = ArchiveBank(layers)
         self.patches = patches_per_frame
         self.budget = budget
-        self.score_prefix = score_prefix
+        self.score_patches = score_patches
         self.frames = 0
         self.active = {}
 
@@ -32,9 +31,13 @@ class ObservedVideoCache:
         frames = self.frames + len(provenance)//self.patches
         fresh = [Candidate(f"{start+offset:016d}", (start+offset)//self.patches,
                            tuple(regions)) for offset, regions in enumerate(provenance)]
-        indices = select_observed_video(frames, self.patches, self.budget, self.score_prefix)
-        transaction = self.bank.begin(fresh, self.budget,
-                                      selected_ids=[f"{index:016d}" for index in indices.tolist()])
+        def score(candidates):
+            ids = [int(candidate.uid) for candidate in candidates]
+            prefix = frames if max(ids) >= start else self.frames
+            values = self.score_patches(prefix, ids)
+            return {candidate.uid: value for candidate, value in zip(candidates, values, strict=True)}
+
+        transaction = self.bank.begin_step(fresh, self.budget, score)
         pending = {}
 
         def stage(layer, keys, values):

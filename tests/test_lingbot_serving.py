@@ -20,8 +20,8 @@ def test_ground_prediction_action_and_recall(monkeypatch):
             self.next_frame = 0
         def reset(self, prompt):
             pass
-        def score(self, prefix):
-            return torch.arange(prefix*192, 0, -1)
+        def score_cells(self, prefix, cells):
+            return [-cell for cell in cells]
     monkeypatch.setattr(serving, "ScorerClient", Client)
     for name in ("IKV_SCORER_ENDPOINT", "IKV_SCORER_SHA256"):
         monkeypatch.setenv(name, "test")
@@ -40,4 +40,30 @@ def test_ground_prediction_action_and_recall(monkeypatch):
         run(True, 2, [10+frame])
     assert run(False, 1, [99]) == [0]*3+[2]*3+[11,12,99]
     assert run(True, 0, [98]) == [0]*3+[2]*3+[11,12,99,98]
-    assert len(memory.video.bank.candidates) == 9
+    assert len(memory.video.bank.candidates) == 6
+
+
+def test_teacher_forcing_reads_same_layer_kv_as_streaming():
+    from training.memory.selection import archive_replay
+    from other_models_ikv.lingbot_va.runtime import ObservedVideoCache
+
+    def scores(prefix, ids):
+        return (torch.as_tensor(ids) * (prefix + 3)) % 17
+
+    frames, patches, capacity = 9, 3, 10
+    plan = archive_replay(frames, scores, (capacity, 2), patches, 1, 2)
+    cache = ObservedVideoCache(2, patches, capacity, scores)
+    layout = VideoLayout(1, 1, False)
+    for group, start in enumerate(range(0, frames, 2)):
+        width = min(2, frames-start)
+        row = plan[2*group]
+        old = row[(row >= 0) & (row < frames*patches)]
+        fresh = torch.arange(start*patches, (start+width)*patches)
+        expected = torch.cat((old, fresh))
+        with cache.ground(layout.regions(start, width)) as stage:
+            for layer in range(2):
+                keys = (fresh.float()+100*layer).reshape(1,-1,1,1)
+                k, v = stage(layer, keys, keys+10)
+                torch.testing.assert_close(k.flatten(), expected.float()+100*layer)
+                torch.testing.assert_close(v.flatten(), expected.float()+100*layer+10)
+        assert len(cache.bank.candidates) <= capacity

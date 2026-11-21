@@ -23,7 +23,7 @@ class PolicyMemory:
         patches = len(self.layout.cells)
         window = (config.attn_window//2)*config.frame_chunk_size
         self.video = ObservedVideoCache(len(server.transformer.blocks), patches, patches*window,
-                                      lambda n: self.layout.project(self.client.score(n)))
+                                      lambda n, ids: self.layout.score_patches(n, ids, self.client.score_cells))
         self.action_budget = window*server.action_per_frame
         self.actions = {}
         self.predictions = {}

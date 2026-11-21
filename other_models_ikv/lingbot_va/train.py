@@ -38,15 +38,16 @@ def heuristic_plan(batch, cfg):
     history = ContentHistory(RetentionConfig(), torch.device("cpu"))
     observed = 0
 
-    def score_prefix(prefix):
+    def score_prefix(prefix, ids):
         nonlocal observed
         stop = prefix * patches
         values = features[:prefix].flatten(0, 1)
-        history.observe(values[observed:stop], times[observed:stop], duration[observed:stop])
+        if stop > observed:
+            history.observe(values[observed:stop], times[observed:stop], duration[observed:stop])
         observed = stop
-        return heuristic_scores(times[:stop], prefix - 1, torch.ones(stop, dtype=torch.bool),
-                                duration[:stop], history.class_recency(values, times[:stop]),
-                                weights=sample_training_weights(), task_similarity=similarity[:prefix].flatten())
+        return heuristic_scores(times[ids], prefix - 1, torch.ones(len(ids), dtype=torch.bool),
+                                duration[ids], history.class_recency(values[ids], times[ids]),
+                                weights=sample_training_weights(), task_similarity=similarity.flatten()[ids])
 
     return archive_replay(frames, score_prefix, cfg.memory_budgets, patches,
                           actions.shape[3] * actions.shape[4], cfg.memory_chunk_size)
