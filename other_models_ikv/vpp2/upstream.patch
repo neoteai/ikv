@@ -58,7 +58,7 @@
 +Use the official RoboDojo harness for task evaluation.
 --- /dev/null
 +++ b/src/vpp2/ikv.py
-@@ -0,0 +1,292 @@
+@@ -0,0 +1,297 @@
 +"""VPP2 inference-only IKV adapters.
 +
 +Raw model keys are archived before RoPE. The scorer selects token candidates;
@@ -292,14 +292,19 @@
 +                                               "mapping": "nominal_vae_time_group"},
 +                                              sort_keys=True)))
 +        self.fresh_ids = tuple(candidate.uid for candidate in candidates)
-+        self.tx = self.runtime.bank.begin(
-+            candidates, budget=self.budget,
-+            score_fn=lambda all_candidates: self.runtime.scorer.score(
-+                all_candidates, self.task, query_time=self.step / 25.0))
-+        # The current query is always in native temporal slot 2. During
-+        # warmup, align real memory to the end of the condition prefix so a
-+        # lone current frame keeps that same phase instead of moving to slot 0.
-+        # This changes padding placement only; it protects no candidate IDs.
++        # The final observed latent is current. Reserve its native slots
++        # before comparing historical candidates from the full archive.
++        current_ids = self.fresh_ids[-self.tokens_per_frame:]
++        current = set(current_ids)
++        eligible = {c.uid: c for c in self.runtime.bank.candidates}
++        eligible.update((c.uid, c) for c in candidates)
++        history = [c for c in eligible.values() if c.uid not in current]
++        quota = self.budget - len(current_ids)
++        if len(history) > quota:
++            scores = self.runtime.scorer.score(history, self.task, query_time=self.step / 25.0)
++            history.sort(key=lambda c: (-scores[c.uid], c.time, c.uid))
++        selected = [c.uid for c in history[:quota]] + list(current_ids)
++        self.tx = self.runtime.bank.begin(candidates, self.budget, selected_ids=selected)
 +        self.padding_left = (self.budget - len(self.tx.selected_ids)
 +                             if self.mode == "incremental_reuse" else 0)
 +        self.model_valid_mask = (torch.arange(self.budget) >= self.padding_left
@@ -585,7 +590,7 @@
 +                raise ValueError(f"IKV requires explicit scorer configuration: {sorted(missing)}")
 +        self._history_mode = mode
 +
-+    def _other_models_ikv.runtime(self, env_idx):
++    def _ikv_runtime(self, env_idx):
 +        env_idx = int(env_idx)
 +        if env_idx not in self._ikv_by_env:
 +            if self._ikv_scorer_template is None:
@@ -600,7 +605,7 @@
 +
 +    def _capture_ikv_observation(self, observation, env_idx):
 +        images = observation["observation"]
-+        self._other_models_ikv.runtime(env_idx).observe(
++        self._ikv_runtime(env_idx).observe(
 +            self._history_step_by_env[int(env_idx)],
 +            {sensor: _as_uint8_hwc(images[name]["rgb"])
 +             for sensor, name in enumerate(("head_camera", "left_camera", "right_camera"))})
@@ -655,7 +660,7 @@
 +        if self.history_mode != "off":
 +            anchor = self._history_anchor_by_env[env_idx]
 +            anchor_image = _uint8_to_normalized([anchor]).squeeze(1).unsqueeze(0)
-+            request = self._other_models_ikv.runtime(env_idx).request(
++            request = self._ikv_runtime(env_idx).request(
 +                task=instruction, step=self._history_step_by_env[env_idx],
 +                selected_steps=None if history_metadata is None else history_metadata["selected_steps"],
 +                anchor_image=anchor_image)
@@ -840,7 +845,7 @@
 +                    first_raw = apply_rotary(cache[0]["k"][:, 12:18], pre["freqs"][12:18], 2,
 +                                             inverse=True)
 +                if turn == 3:
-+                    self.assertTrue(all("/g75/" not in uid for uid in request.tx.selected_ids))
++                    self.assertEqual(sum("/g75/" in uid for uid in request.tx.selected_ids), 6)
 +                    retrieved = apply_rotary(cache[0]["k"][:, :6], pre["freqs"][:6], 2,
 +                                             inverse=True)
 +                    torch.testing.assert_close(first_raw, retrieved, atol=1e-6, rtol=1e-6)
@@ -854,7 +859,7 @@
 +        self.assertEqual(len(runtime.bank.candidate_ids), 24)
 +        self.assertEqual(runtime.scorer.calls, 1)
 +        # Frames not selected this time still have committed per-layer payloads.
-+        self.assertTrue(any("/g75/" in uid for uid in runtime.bank.candidate_ids))
++        self.assertTrue(any("/g50/" in uid for uid in runtime.bank.candidate_ids))
 +
 +    def test_incremental_warmup_right_aligns_current_phase_and_masks_empty_slots(self):
 +        runtime = self.runtime("incremental_reuse")
