@@ -45,6 +45,8 @@ def executor_query_loss(trainer, model, prepared, video_scores, budgets, tactile
     case = deepcopy(prepared)
     frames = case["latent_dict"]["targets"].shape[2]
     config = case["ikv_training"]
+    if "archive_execution" in config:
+        config["compact_attention"] = True
     config["return_scorer_selection"] = True
     config["capacity"] = sum(budgets)
     if config.get("retention", {}).get("version", 1) == 2:

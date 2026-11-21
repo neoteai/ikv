@@ -307,13 +307,17 @@ def build_ikv_support_plan(memory, device, *, return_groups=False):
         config["sampled_capacity"] = config["capacity"]
         return support_from_plan(memory["layout"], config["causal_memory_plan"], config["capacity"])
     if "scorer_query" in memory["config"]:
-        if return_groups:
-            raise ValueError("Scorer reward path requires compact_attention=False")
         from .scorer_support import apply_scorer_support
         if "archive_execution" in memory["config"]:
             config = memory["config"]
             config["sampled_capacity"] = config["capacity"]
-            return apply_scorer_support(None, memory, config["scorer_query"])
+            support = apply_scorer_support(None, memory, config["scorer_query"])
+            if return_groups:
+                from .compact_ikv_attention import build_compact_ikv_groups
+                return dict(groups=build_compact_ikv_groups(memory["layout"], support))
+            return support
+        if return_groups:
+            raise ValueError("Compact scorer attention requires the archive execution trace")
         spec = memory["config"].pop("scorer_query")
         try:
             plan = build_ikv_support_plan(memory, device, return_groups=False)
