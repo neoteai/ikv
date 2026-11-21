@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 import time
 import torch
-from .selection import ARCHIVE_VERSION as VERSION, archive_replay, scorer_to_native
+from .selection import ARCHIVE_VERSION as VERSION, archive_replay
 from .sidecar import sha256, verify_encoder
 from .feature_cache import episode_features, extract, CANONICAL_IMAGE_BATCH,encoder_environment
 from training.parallel_scorer.encoders import QwenEncoders
@@ -20,6 +20,22 @@ def write_json(path, data):
     path=Path(path);tmp=path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data,indent=2));tmp.replace(path)
 
+
+
+def episode_plan(features, text, times, sensor_ids, scorer, revision, budgets):
+    frames = len(features)
+    xy=torch.stack(torch.meshgrid(torch.arange(8),torch.arange(8),indexing="ij"),-1).reshape(-1,2)/7.
+    def score_prefix(n, ids):
+        frame, slot = ids // 192, ids % 192
+        row, camera, column = slot // 24, slot % 24 // 8, slot % 8
+        cells = frame*192 + camera*64 + row*8 + column
+        order = cells.argsort()
+        packet = dict(features=features.reshape(frames*192,-1)[cells[order]], text=text,
+            times=times[frame[order]], xy=xy[(row*8+column)[order]],
+            modalities=torch.zeros_like(ids), sensors=torch.tensor(sensor_ids)[camera[order]],
+            query_time=float(times[n-1]), ids=cells[order].tolist(), encoder_revision=revision)
+        return scorer.logits(packet).cpu()[order.argsort()]
+    return archive_replay(frames, score_prefix, budgets)
 
 
 def main():
@@ -79,19 +95,7 @@ def main():
                 done.append(str(target));continue
             features,text,times,anchors,sources,feature_key=episode_features(
                 root,episode,length,cameras,prompt,feature_revision,encoder_hashes,get_encoder,a.feature_root)
-            frames=len(features)
-            xy=torch.stack(torch.meshgrid(torch.arange(8),torch.arange(8),indexing="ij"),-1).reshape(-1,2)/7.
-            def score_prefix(n, ids):
-                frame, slot = ids // 192, ids % 192
-                row, camera, column = slot // 24, slot % 24 // 8, slot % 8
-                cells = frame*192 + camera*64 + row*8 + column
-                order = cells.argsort()
-                packet = dict(features=features.reshape(frames*192,-1)[cells[order]], text=text,
-                    times=times[frame[order]], xy=xy[(row*8+column)[order]],
-                    modalities=torch.zeros_like(ids), sensors=torch.tensor(sensor_ids)[camera[order]],
-                    query_time=float(times[n-1]), ids=cells[order].tolist(), encoder_revision=revision)
-                return scorer.logits(packet).cpu()[order.argsort()]
-            selected=archive_replay(frames,score_prefix)
+            selected = episode_plan(features, text, times, sensor_ids, scorer, revision, binding["budgets"])
             data=dict(version=VERSION,chunk_size=2,selected=selected,frame_ids=anchors,cameras=cameras,
                 budgets=binding["budgets"],scorer_sha256=binding["scorer_sha256"],
                 binding_sha256=sha256(bp),latent_sha256=sources,feature_cache_key=feature_key)
