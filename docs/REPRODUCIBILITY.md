@@ -22,7 +22,13 @@ cp -R "$IKV_ROOT/evaluations/neosim_mem/simulator/envs/." "$NEOSIM_ROOT/envs/"
 cp "$IKV_ROOT"/evaluations/neosim_mem/simulator/task_config/*.yml "$NEOSIM_ROOT/task_config/"
 ```
 
-The Cup task also requires the ARX-5 GSmini simulation assets under `assets/robots/arx5/` and `assets/embodiments/arx5/`. Install NeoSim and its simulation assets following its
+For the Cup task, install the bundled ARX-5 GSmini robot and planner assets:
+
+```bash
+tar -xzf "$IKV_ROOT/evaluations/neosim_mem/arx5-gsmini.tar.gz" -C "$NEOSIM_ROOT"
+```
+
+Install NeoSim and its simulation assets following its
 setup instructions. Start the policy server with the task checkpoint and
 normalization statistics. Run the evaluator from the NeoSim Python environment
 with IKV installed:
