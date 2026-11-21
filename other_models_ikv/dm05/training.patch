@@ -21,3 +21,38 @@ index 974de92..e29fc37 100644
          batch["input_ids"] = torch.cat(padded_input_ids, dim=0)
          batch["attention_mask"] = torch.cat(padded_attention_mask, dim=0)
          batch["token_type_ids"] = torch.cat(padded_token_type_ids, dim=0)
+diff --git a/opendm/exp/dm05_exp.py b/opendm/exp/dm05_exp.py
+--- a/opendm/exp/dm05_exp.py
++++ b/opendm/exp/dm05_exp.py
+@@ -278,6 +278,8 @@
+
+ @dataclass
+ class DM05DataConfig(Config):
++    ikv_manifest: str | None = field(default=None)
++    ikv_stage: Literal["heuristic", "scorer"] = field(default="heuristic")
+     dataset_name: str = field(default="demo")
+     jsonl_dir: str | None = field(default=None)
+     image_dir: str | None = field(default=None)
+@@ -326,6 +328,8 @@
+         if explicit_path.is_file():
+             return explicit_path
+
++        if self.ikv_manifest is not None:
++            raise FileNotFoundError(f"Expected prepared sample normalization at {explicit_path}")
+         action_transform = self._action_transform(action_horizon)
+         digest = hashlib.sha256(
+             f"{self.dataset_name}|{action_transform}".encode()
+@@ -341,6 +345,13 @@
+         tokenizer_max_length: int = 1024,
+         include_history_rgb: bool = False,
+     ) -> tuple:
++        if self.ikv_manifest is not None:
++            from other_models_ikv.runtime.dataset import HistoryDataset
++
++            return HistoryDataset(self.ikv_manifest, self.ikv_stage), TrainingCollator(
++                pad_token_id=processor.tokenizer.pad_token_id,
++                max_length=tokenizer_max_length,
++            )
+         dataset_info = self._dataset_info()
+         image_keys = dataset_info["image_keys"]
+         image_prompts = dataset_info["image_prompts"]

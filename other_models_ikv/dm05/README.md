@@ -35,3 +35,21 @@ checkpoint with `scorer_history` for the second stage, using the frozen scorer,
 the query packet and the map from native slots to scorer cells. Both stages
 use the upstream optimizer and flow-matching loss.
 Supply the mask on each example before TrainingCollator padding.
+
+To use prepared training samples, set the following fields in the native
+`DM05Exp` configuration:
+
+| Field | Value |
+| --- | --- |
+| `data_config.ikv_manifest` | Text file listing one PyTorch packet path per line, relative to the manifest |
+| `data_config.ikv_stage` | `heuristic` for the first stage or `scorer` for the second |
+| `data_config.norm_stats_root` | Directory containing the `norm_stats.json` used to normalize the packet actions |
+| `model_config.model_name_or_path` | Native model and processor checkpoint. For the scorer stage, use the first stage's saved checkpoint |
+| `trainer_config.output_dir` | Separate output directory for each stage |
+
+Store the preprocessed OpenDM example under `sample`, preserving the singleton
+batch axes expected by its collator. Store keyword arguments for
+`heuristic_history` under `heuristic` or the frozen scorer's boolean selection
+under `scorer_keep`. Set the tokenizer length and action horizon to match
+the checkpoint and samples. Launch the configured experiment with OpenDM's
+training command.
