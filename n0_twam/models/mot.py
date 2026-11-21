@@ -1710,6 +1710,8 @@ class WanMoTTransformer3DModel(WanTransformer3DModel):
                 elif semantic_index is not None:
                     cache_context["index"] = {name: semantic_index[name]
                         for name in ("dino", "neoforce", "observation_flag")}
+            if v2:
+                cache_context["score_backend"] = policy.config.score_backend
             metadata = token_rows(
                 cache_context, batch_size=hidden_states.shape[0], length=m+t,
                 main_count=m, action_mode=action_mode, update_cache=update_cache,

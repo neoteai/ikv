@@ -315,7 +315,7 @@ def token_rows(context, *, batch_size, length, main_count, action_mode,
             if not ((value == 0) | (value == 1)).all():
                 raise ValueError("contact_present must be binary")
             rows["contact_present"][start:end] = torch.broadcast_to(value.bool(), (end-start,))
-    if (context.get("tail_index") or {}).get("sys2_frame") is not None:
+    if context.get("score_backend") != "parallel" and (context.get("tail_index") or {}).get("sys2_frame") is not None:
         if "contact_present" not in context["tail_index"]:
             raise ValueError("Qwen tactile index requires explicit binary contact labels")
     for name in ("sys2_frame", "sys2_patch", "sys2_height", "sys2_width"):
