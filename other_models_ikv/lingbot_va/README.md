@@ -10,7 +10,9 @@ export PYTHONPATH="$IKV_ROOT:$PWD/wan_va:${PYTHONPATH:-}"
 
 ## Training
 
-The training adapter applies a frozen scorer’s selection to LingBot-VA’s native video and action attention. Prepare the train and validation plans from the task splits, three ordered camera streams, prepared task datasets and task configuration directory specified in the campaign JSON:
+For the first stage, set `model` to `lingbot` and `mode` to `heuristic` in the training JSON. Supply native-grid DINO patch features and the task-reference DINO vector in each episode's `ikv_index` sidecar. The adapter selects visual history from the observed prefix, reserves the current observation, and keeps the most recent actions. Each selection samples the three heuristic weights during training.
+
+For the second stage, set `model_config.resume_from` to the first stage's checkpoint directory containing `transformer/` and choose a fresh `save_root`. The native trainer loads those executor weights before creating the optimizer. Prepare the train and validation plans from the task splits, three ordered camera streams, prepared task datasets and task configuration directory specified in the campaign JSON:
 
 ```sh
 python -m training.memory.prepare_plans \

@@ -33,15 +33,18 @@ def configure_memory(cfg, spec):
         cfg.memory_budgets = binding['budgets']
         if cfg.memory_budgets != [3584, 512]:
             raise ValueError('This fixed-budget recipe requires video3584/action512')
+    elif spec['mode'] == 'heuristic' and spec['model'] == 'lingbot':
+        cfg.memory_budgets = [3584, 512]
+        cfg.use_ikv_training = True
     elif spec['mode'] != 'baseline':
-        raise ValueError('Choose baseline or scorer explicitly')
+        raise ValueError('Unsupported memory training mode for this model')
     cfg.require_selected_episodes = True
     cfg.memory_chunk_size = 2
     cfg.memory_seed_observation = True
     cfg.max_latent_frames = 0
     cfg.batch_size = 1
     cfg.num_init_worker = 1
-    cfg.ikv_index_root_name = None
+    cfg.ikv_index_root_name = "ikv_index" if spec["mode"] == "heuristic" else None
     cfg.tactile_keys = []
     cfg.tactile_optional = True
     cfg.use_local_tactile = False

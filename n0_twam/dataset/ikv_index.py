@@ -53,12 +53,16 @@ def load_dense_index(path, *, camera_keys, patch_size, grid_shape,
                 or value.shape[2] != 16 or value.shape[-1] < 1 or not torch.isfinite(value).all()):
             raise ValueError("tactile DINO requires finite [F,S,16,D]")
         result["tactile_dino_features"] = value[slice(start,end)].float()
-        for name, shape in (("frame_contact_duration", (full_frames,)),
-                            ("tactile_contact_duration", (full_frames,len(keys)))):
-            if name not in payload:
-                raise ValueError("tactile semantics require measured contact durations")
-            value = torch.as_tensor(payload[name])
-            if tuple(value.shape) != shape or not torch.isfinite(value).all() or (value<0).any():
-                raise ValueError("contact duration must be finite nonnegative and aligned")
-            result[name] = value[slice(start,end)].float()
+        if "frame_contact_duration" not in payload or "tactile_contact_duration" not in payload:
+            raise ValueError("tactile semantics require measured contact durations")
+        tactile_duration = torch.as_tensor(payload["tactile_contact_duration"])
+        if (tuple(tactile_duration.shape) != (full_frames, len(keys))
+                or not torch.isfinite(tactile_duration).all() or (tactile_duration < 0).any()):
+            raise ValueError("contact duration must be finite nonnegative and aligned")
+        result["tactile_contact_duration"] = tactile_duration[slice(start, end)].float()
+    if "frame_contact_duration" in payload:
+        duration = torch.as_tensor(payload["frame_contact_duration"])
+        if duration.shape != (full_frames,) or not torch.isfinite(duration).all() or (duration < 0).any():
+            raise ValueError("contact duration must be finite nonnegative and aligned")
+        result["frame_contact_duration"] = duration[slice(start, end)].float()
     return result

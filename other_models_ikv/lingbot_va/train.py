@@ -11,6 +11,47 @@ from n0_twam.task_pipeline.checkpoint import save_training_state, rng_state, res
 from training.memory.selection import support_from_plan
 
 
+@torch.no_grad()
+def heuristic_plan(batch, cfg):
+    from n0_twam.models.global_kv_retention import RetentionConfig
+    from n0_twam.models.heuristic_score import heuristic_scores, sample_training_weights, task_cosine
+    from n0_twam.models.multimodal_kv_retention import ContentHistory
+    from training.memory.selection import archive_replay
+
+    latents, actions = batch["latents"], batch["actions"]
+    frames = latents.shape[2]
+    patches = (latents.shape[3] // 2) * (latents.shape[4] // 2)
+    features = batch["dense_dino_features"]
+    if features.shape[:3] != (1, frames, patches) or not features.shape[-1]:
+        raise ValueError("Expected one DINO vector per native LingBot visual patch")
+    # The replay callback advances in observed-prefix order. Keep prototype
+    # updates on CPU alongside the archive plan and process each frame once.
+    features = features[0].detach().float().cpu()
+    reference = batch["task_reference_dino"][0].detach().float().cpu()
+    similarity = task_cosine(features, reference)
+    duration = batch.get("frame_contact_duration")
+    duration = torch.zeros(frames) if duration is None else duration[0].float().cpu()
+    if duration.shape != (frames,):
+        raise ValueError("Expected one contact duration per observed frame")
+    times = torch.arange(frames).repeat_interleave(patches)
+    duration = duration.repeat_interleave(patches)
+    history = ContentHistory(RetentionConfig(), torch.device("cpu"))
+    observed = 0
+
+    def score_prefix(prefix):
+        nonlocal observed
+        stop = prefix * patches
+        values = features[:prefix].flatten(0, 1)
+        history.observe(values[observed:stop], times[observed:stop], duration[observed:stop])
+        observed = stop
+        return heuristic_scores(times[:stop], prefix - 1, torch.ones(stop, dtype=torch.bool),
+                                duration[:stop], history.class_recency(values, times[:stop]),
+                                weights=sample_training_weights(), task_similarity=similarity[:prefix].flatten())
+
+    return archive_replay(frames, score_prefix, cfg.memory_budgets, patches,
+                          actions.shape[3] * actions.shape[4], cfg.memory_chunk_size)
+
+
 def install_mask_adapter():
     from modules.model import FlexAttnFunc
     if hasattr(FlexAttnFunc, "memory_original_init"):
@@ -85,7 +126,10 @@ def trainer_class(upstream):
         def _prepare_input_dict(self,batch):
             result=super()._prepare_input_dict(batch)
             result["chunk_size"]=self.config.memory_chunk_size
-            self.mask_class.memory_selected=batch.get("memory_plan")
+            if getattr(self.config, "task_mode", None) == "heuristic":
+                self.mask_class.memory_selected = heuristic_plan(batch, self.config)
+            else:
+                self.mask_class.memory_selected = batch.get("memory_plan")
             if self.config.memory_plan_root and self.mask_class.memory_selected is None:
                 raise ValueError("Missing scorer plan")
             return result
