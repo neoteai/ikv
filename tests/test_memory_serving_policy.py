@@ -188,7 +188,7 @@ def test_fm_archive_trace_matches_streamed_layer_keys_and_values():
     reference = []
     for attention in packed.shared_attn:
         attention.register_forward_pre_hook(lambda module,args: reference.append((args[1],args[2])))
-    run_ikv_masked_training(packed, hidden, text, ts, emb, rope, memory)
+    packed_output = run_ikv_masked_training(packed, hidden, text, ts, emb, rope, memory)
     assert len(reference) == 2
     streamed = []
     for attention in online.shared_attn:
@@ -213,3 +213,17 @@ def test_fm_archive_trace_matches_streamed_layer_keys_and_values():
             for name, values in zip(("k","v"),reference[layer]):
                 torch.testing.assert_close(cache[name][:,cache["mask"]], values[:,address],
                                            rtol=2e-5, atol=3e-6)
+
+    # The first denoising pass consumes exactly the history left after reserving
+    # its incoming patches, including the action history from prior frames.
+    idx = torch.where(~clean & (phase == 6))[0]
+    n = len(idx)
+    streamed.clear()
+    metadata = {k: v[:n] for k, v in rows(3, 1, False).items()}
+    prediction = online(hidden[:, idx], text, ts[:, idx], emb[:, idx], rope[:, idx],
+                        [("video", 0, n), ("action", n, n), ("tactile", n, n)],
+                        cache_name="test", update_cache=0, cache_metadata=metadata)
+    torch.testing.assert_close(prediction, packed_output[:, idx], rtol=2e-5, atol=3e-6)
+    for actual, expected in zip(streamed, reference, strict=True):
+        for a, b in zip(actual, expected, strict=True):
+            torch.testing.assert_close(a, b[:, idx], rtol=2e-5, atol=3e-6)
