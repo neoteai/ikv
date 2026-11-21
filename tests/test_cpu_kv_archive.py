@@ -192,3 +192,32 @@ def test_ranked_overflow_scores_current_and_slices_paired_kv():
     assert archive.stats["resident_bytes"] == 24
     archive.restore(before)
     assert archive.records[0]["metadata"]["token_uid"].tolist() == list(range(5))
+
+
+@torch.no_grad()
+def test_parallel_prediction_reads_resident_patches_and_restores_grounded_cache():
+    from types import SimpleNamespace
+
+    m = model()
+    for t in range(3):
+        grounded(m, t)
+    p = policy(m)
+    p.config = SimpleNamespace(**(vars(p.config) | {"score_backend": "parallel"}))
+    p.data["sys2_score"] = torch.zeros(p.capacity)
+    calls = []
+    def score(data, incoming, next_uid, *, current_time):
+        assert not len(incoming["kind"])
+        calls.append(current_time)
+        return -data["token_uid"].float()
+    p.sys2_scorer = score
+    before = cache_snapshot(m)
+    count = p.archive.stats["archived_tokens"]
+    with m.prediction_transaction("test"):
+        m(model_input(3, False), update_cache=1, cache_name="test")
+        active = m.get_global_retention("test")
+        assert (active["kind"] == 0).sum() == 4
+        assert (active["kind"] == 2).sum() == 8
+        m(model_input(3, True), update_cache=1, cache_name="test", action_mode=True)
+    assert calls == [3]
+    assert p.archive.stats["archived_tokens"] == count
+    assert_cache_equal(before, cache_snapshot(m))

@@ -1348,7 +1348,8 @@ class WanMoTTransformer3DModel(WanTransformer3DModel):
 
     def prediction_transaction(self, cache_name):
         policy = self.mot.retention_policies.get(cache_name)
-        return self.mot.cache_transaction(cache_name, temporary=hasattr(policy, "retain_observed"))
+        return self.mot.cache_transaction(cache_name, temporary=(hasattr(policy, "retain_observed") or
+            (getattr(policy, "archive", None) is not None and policy.config.score_backend == "parallel")))
 
     def forward(
         self,
@@ -1676,9 +1677,9 @@ class WanMoTTransformer3DModel(WanTransformer3DModel):
             slices = [("video", 0, m), ("action", m, m), ("tactile", m, m + t)]
         metadata = None
         content_observations = None
-        policy_enabled = cache_name in getattr(self.mot, "retention_policies", {})
+        policy = self.mot.retention_policies.get(cache_name)
+        policy_enabled = policy is not None
         if cache_context is not None and (policy_enabled or cache_context.get("index") is not None):
-            policy = self.mot.retention_policies.get(cache_name)
             v2 = policy is not None and policy.config.version == 2
             cache_context = dict(cache_context)
             if v2 and not action_mode and policy.config.score_backend == "formula":
@@ -1727,20 +1728,34 @@ class WanMoTTransformer3DModel(WanTransformer3DModel):
                     visual_valid=(semantic_index["dino"] != 0).any(-1),
                     tactile_valid=(semantic_index["neoforce"] != 0).any(-1),
                     valid_mask=torch.ones(batch, m+t, dtype=torch.bool, device=hidden_states.device))
-        return self.mot(
-            hidden_states,
-            encoder_hidden_states,
-            timestep_proj,
-            temb,
-            rotary_emb,
-            slices,
-            update_cache=update_cache,
-            cache_name=cache_name,
-            semantic_index=None if policy_enabled else semantic_index,
-            token_valid_mask=token_valid_mask,
-            content_observations=content_observations,
-            **({"cache_metadata": metadata} if metadata is not None else {}),
-        )
+        read_archive = (policy_enabled and getattr(policy, "archive", None) is not None
+                        and policy.config.score_backend == "parallel" and not action_mode
+                        and update_cache != 2)
+        from contextlib import nullcontext
+        context = nullcontext()
+        if read_archive and not self.mot.has_active_cache_transaction(cache_name):
+            context = self.mot.cache_transaction(cache_name, temporary=update_cache == 0)
+        with context:
+            if read_archive:
+                rows = metadata
+                if token_valid_mask is not None:
+                    valid = token_valid_mask.reshape(-1, m+t)[0]
+                    rows = {name: values[valid] for name, values in metadata.items()}
+                archive_prepare(self.mot, list(enumerate(self.mot.shared_attn)), cache_name, policy, rows)
+            return self.mot(
+                hidden_states,
+                encoder_hidden_states,
+                timestep_proj,
+                temb,
+                rotary_emb,
+                slices,
+                update_cache=update_cache,
+                cache_name=cache_name,
+                semantic_index=None if policy_enabled else semantic_index,
+                token_valid_mask=token_valid_mask,
+                content_observations=content_observations,
+                **({"cache_metadata": metadata} if metadata is not None else {}),
+            )
 
 
 def remap_shared_to_mot_state_dict(
