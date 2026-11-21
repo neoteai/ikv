@@ -45,6 +45,7 @@ def executor_query_loss(trainer, model, prepared, video_scores, budgets, tactile
     case = deepcopy(prepared)
     frames = case["latent_dict"]["targets"].shape[2]
     config = case["ikv_training"]
+    config["return_scorer_selection"] = True
     config["capacity"] = sum(budgets)
     if config.get("retention", {}).get("version", 1) == 2:
         config["retention"].update(zip(
@@ -61,12 +62,9 @@ def executor_query_loss(trainer, model, prepared, video_scores, budgets, tactile
     # required inputs and are not counted as historical retained slots.
     with torch.autocast(device_type=trainer.device.type,
                         dtype=torch.bfloat16, enabled=trainer.device.type == "cuda"):
-        outputs = model(case, train_mode=True)
+        outputs, selected = model(case, train_mode=True)
     sliced, predictions = final_frame_loss_inputs(case, outputs, trainer.patch_size)
     losses = trainer.compute_loss(sliced, predictions)
-    selected = config.get("scorer_selected_indices")
-    if selected is None:
-        raise RuntimeError("Scorer mask hook did not execute")
     return losses, selected
 
 

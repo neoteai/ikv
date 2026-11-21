@@ -1650,7 +1650,10 @@ class WanTransformer3DModel(ModelMixin, ConfigMixin):
         if tactile_noisy_out is not None and tactile_noisy_out.shape[1] > 0:
             tactile_pred_raw = self.tactile_proj_out(tactile_noisy_out)
             tactile_pred = rearrange(tactile_pred_raw, '1 (b l) (n c) -> b (l n) c', n=math.prod(self.patch_size), b=batch_size)
-        return (self._project_latent_tokens(latent_hidden_states, batch_size), self._project_action_tokens(action_hidden_states, batch_size), tactile_pred)
+        predictions = (self._project_latent_tokens(latent_hidden_states, batch_size), self._project_action_tokens(action_hidden_states, batch_size), tactile_pred)
+        if ikv_config is not None and ikv_config.get("return_scorer_selection"):
+            return predictions, ikv_config["scorer_selected_indices"]
+        return predictions
 
     def forward(self, input_dict, update_cache=0, cache_name='pos', action_mode=False, train_mode=False):
         """Run the diffusion backbone.
