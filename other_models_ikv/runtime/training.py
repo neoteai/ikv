@@ -22,20 +22,39 @@ def heuristic_history(budget, **metadata):
 
 @torch.no_grad()
 def scorer_history(scorer, arguments, history_rows, budget):
-    """Map frozen scorer cells to native history slots; current patches remain context."""
-    if scorer.training:
-        raise ValueError("Set the scorer to evaluation mode")
+    """Replay a fixed native patch grid and return the current step's history mask."""
+    from training.parallel_scorer.archive import patch_logits, replay_history
+
+    if scorer.training or any(p.requires_grad for p in scorer.parameters()):
+        raise ValueError("Expected a frozen scorer in evaluation mode")
     device = arguments["features"].device
-    with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
-        scores = scorer(**arguments).float()
-    rows = torch.as_tensor(history_rows, device=scores.device)
+    rows = torch.as_tensor(history_rows, device=device)
     if rows.ndim != 2 or rows.shape[1] == 0 or rows.dtype != torch.long:
         raise ValueError("Expected a native-slot by scorer-cell integer map")
-    if (rows < 0).any() or (rows >= len(scores)).any():
+    if (rows < 0).any() or (rows >= len(arguments["features"])).any():
         raise ValueError("Invalid scorer cell index")
-    if (arguments["times"][rows] >= arguments["query_time"]).any():
-        raise ValueError("Only historical cells are eligible")
-    return select_history(scores[rows].mean(-1), budget)
+    cell_times = arguments["times"][rows]
+    query = arguments["query_time"]
+    if (cell_times >= query).any() or (cell_times != cell_times[:, :1]).any():
+        raise ValueError("Each native slot must refer to one historical observation")
+    if not 0 <= budget <= len(rows):
+        raise ValueError("Invalid historical patch budget")
+    keep = torch.zeros(len(rows), dtype=torch.bool, device=device)
+    if not len(rows):
+        return keep
+    times = cell_times[:, 0]
+    counts = times.unique(return_counts=True)[1]
+    if not counts.eq(counts[0]).all():
+        raise ValueError("Expected a fixed native patch grid per observation")
+    capacity = budget + int(counts[0])
+
+    def score(ids, time):
+        return patch_logits(scorer, arguments, rows[ids], time)
+
+    resident = replay_history(times, torch.zeros_like(times, dtype=torch.long),
+                              query, [capacity], score)
+    keep[resident] = select_history(score(resident, query), budget)
+    return keep
 
 
 def video_attention(mask, keep, tokens, condition_frames, tokens_per_frame, total_tokens):

@@ -81,3 +81,28 @@ def test_grpo_history_matches_online_residents_and_execution_ids():
             actual, _, valid = tx.layer(layer, keys, -keys)
             assert actual[:, valid].flatten().tolist() == [i+100*layer for i in expected]
         tx.commit()
+
+
+def test_executor_training_scores_only_resident_history():
+    from other_models_ikv.runtime.training import scorer_history
+
+    class Scorer(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.scale = torch.nn.Parameter(torch.ones(()), requires_grad=False)
+            self.calls = []
+
+        def forward(self, features, query_time, **kwargs):
+            ids = features.flatten()
+            self.calls.append(ids.tolist())
+            # At the final query a discarded patch would win if considered.
+            return -ids if query_time == 3 else ids
+
+    model = Scorer().eval()
+    ids = torch.arange(8)
+    packet = dict(features=ids.float()[:, None], text=torch.zeros(1),
+                  times=ids//2, xy=torch.zeros(8, 2), modalities=ids*0,
+                  sensors=ids*0, query_time=3)
+    keep = scorer_history(model, packet, ids[:6, None], 1)
+    assert model.calls == [[0, 1], [0, 1, 2, 3], [1, 2, 3, 4, 5], [3, 4, 5]]
+    assert keep.nonzero().flatten().tolist() == [3]
