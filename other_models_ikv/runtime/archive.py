@@ -71,6 +71,13 @@ class ArchiveBank:
         self.bytes = 0
         self.generation += 1
 
+    def gather_resident(self, layer, ids, device):
+        """Gather committed rows in the requested order and restore the native layout."""
+        payload = self._layers[layer]
+        dim = self._layout[layer][3]
+        return tuple(torch.stack([payload[uid][side] for uid in ids]).movedim(0, dim).to(device)
+                     for side in (0, 1))
+
     def begin_step(self, current, budget, score_fn, *, archive_capacity=None):
         """Read resident history for execution. Rescore the union only on commit."""
         current = tuple(current)

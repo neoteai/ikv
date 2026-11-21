@@ -38,8 +38,8 @@ def test_ground_prediction_action_and_recall(monkeypatch):
         memory.client.next_frame += 1
         run(False, 2, [frame]*3)
         run(True, 2, [10+frame])
-    assert run(False, 1, [99]) == [0]*3+[2]*3+[11,12,99]
-    assert run(True, 0, [98]) == [0]*3+[2]*3+[11,12,99,98]
+    assert run(False, 1, [99]) == [0]*3+[11,12,99]
+    assert run(True, 0, [98]) == [0]*3+[11,12,99,98]
     assert len(memory.video.bank.candidates) == 6
 
 
@@ -60,6 +60,14 @@ def test_teacher_forcing_reads_same_layer_kv_as_streaming():
         old = row[(row >= 0) & (row < frames*patches)]
         fresh = torch.arange(start*patches, (start+width)*patches)
         expected = torch.cat((old, fresh))
+        cache.prepare_read(width)
+        for layer in range(2):
+            history = cache.history(layer, "cpu")
+            if len(old):
+                torch.testing.assert_close(history[0].flatten(), old.float()+100*layer)
+                torch.testing.assert_close(history[1].flatten(), old.float()+100*layer+10)
+            else:
+                assert history is None
         with cache.ground(layout.regions(start, width)) as stage:
             for layer in range(2):
                 keys = (fresh.float()+100*layer).reshape(1,-1,1,1)

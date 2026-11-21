@@ -46,6 +46,8 @@ class PolicyMemory:
         if grounding and self.client.next_frame != self.video.frames + frames:
             raise ValueError("Scorer and executor observation clocks differ")
         context = self.video.ground(self.layout.regions(self.video.frames, frames)) if grounding else nullcontext()
+        if not grounding:
+            self.video.prepare_read(frames)
         pending = {}
         with context as stage:
             self._call = (action, update, stage, pending)
@@ -72,9 +74,9 @@ class PolicyMemory:
                 joined = pair if prior_action is None else tuple(
                     torch.cat(v, dim=1) for v in zip(prior_action, pair))
                 pending[index] = tuple(v[:, -self.action_budget:] for v in joined)
-                parts = [self.video.active.get(index), pending[index]]
+                parts = [self.video.history(index, key.device), pending[index]]
             else:
-                parts = [self.video.active.get(index), prior_action]
+                parts = [self.video.history(index, key.device), prior_action]
                 if action:
                     parts.append(self.predictions.get((False, index)))
                 parts.append(pair)

@@ -1,7 +1,7 @@
 """Episode-local native visual KV for LingBot-VA, in its [B,N,H,D] layout."""
 from contextlib import contextmanager
 import torch
-from other_models_ikv.runtime.archive import ArchiveBank
+from other_models_ikv.runtime.archive import ArchiveBank, ranked_patch_ids
 from other_models_ikv.runtime.types import Candidate
 
 
@@ -14,12 +14,47 @@ class ObservedVideoCache:
         self.budget = budget
         self.score_patches = score_patches
         self.frames = 0
-        self.active = {}
+        self.read_width = None
+        self.read_ids = ()
+        self.read_layers = {}
+        self.read_scores = None
 
     def reset(self):
         self.bank.reset()
         self.frames = 0
-        self.active.clear()
+        self.invalidate_read()
+
+    def invalidate_read(self):
+        self.read_width = None
+        self.read_ids = ()
+        self.read_layers.clear()
+        self.read_scores = None
+
+    def scores(self, prefix, candidates):
+        ids = [int(candidate.uid) for candidate in candidates]
+        values = self.score_patches(prefix, ids)
+        return {candidate.uid: value for candidate, value in zip(candidates, values, strict=True)}
+
+    def resident_scores(self, candidates):
+        if self.read_scores is None:
+            self.read_scores = self.scores(self.frames, candidates)
+        return self.read_scores
+
+    def prepare_read(self, frames):
+        width = frames * self.patches
+        if not 0 < width <= self.budget:
+            raise ValueError("Visual budget must hold the incoming chunk")
+        if width != self.read_width:
+            self.read_ids = ranked_patch_ids(self.bank.candidates, self.budget-width, self.resident_scores)
+            self.read_layers.clear()
+            self.read_width = width
+
+    def history(self, layer, device):
+        if not self.read_ids:
+            return None
+        if layer not in self.read_layers:
+            self.read_layers[layer] = self.bank.gather_resident(layer, self.read_ids, device)
+        return self.read_layers[layer]
 
     @contextmanager
     def ground(self, provenance):
@@ -32,20 +67,17 @@ class ObservedVideoCache:
         fresh = [Candidate(f"{start+offset:016d}", (start+offset)//self.patches,
                            tuple(regions)) for offset, regions in enumerate(provenance)]
         def score(candidates):
-            ids = [int(candidate.uid) for candidate in candidates]
-            prefix = frames if max(ids) >= start else self.frames
-            values = self.score_patches(prefix, ids)
-            return {candidate.uid: value for candidate, value in zip(candidates, values, strict=True)}
+            if candidates[-1].time < self.frames:
+                return self.resident_scores(candidates)
+            return self.scores(frames, candidates)
 
         transaction = self.bank.begin_step(fresh, self.budget, score)
-        pending = {}
 
         def stage(layer, keys, values):
             if keys.ndim != 4 or keys.shape[0] < 1:
                 raise ValueError("Expected native batched LingBot KV")
             selected_keys, selected_values, valid = transaction.layer(layer, keys, values, seq_dim=1)
-            pending[layer] = (selected_keys[:,valid], selected_values[:,valid])
-            return pending[layer]
+            return selected_keys[:,valid], selected_values[:,valid]
 
         try:
             yield stage
@@ -53,14 +85,5 @@ class ObservedVideoCache:
         except BaseException:
             transaction.abort()
             raise
-        self.active = pending
         self.frames = frames
-
-    def for_denoising(self, layer, keys, values):
-        """Temporary tokens attend to selected observations without entering the archive."""
-        if layer not in self.active:
-            if self.frames:
-                raise RuntimeError("Missing active native layer")
-            return keys, values
-        prior_keys, prior_values = self.active[layer]
-        return torch.cat((prior_keys, keys), dim=1), torch.cat((prior_values, values), dim=1)
+        self.invalidate_read()
