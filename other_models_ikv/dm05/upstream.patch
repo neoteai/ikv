@@ -287,7 +287,7 @@ new file mode 100644
 index 0000000..db82a9f
 --- /dev/null
 +++ b/opendm/model/dm05/paper_memory.py
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,97 @@
 +"""Episode-scoped visual memory for the DM0.5 native KV path."""
 +from other_models_ikv.runtime.archive import ArchiveBank
 +
@@ -334,13 +334,8 @@ index 0000000..db82a9f
 +        history = self.archive.candidates
 +        if any(candidate.time >= query_time for candidate in history):
 +            raise ValueError("Decisions must advance within an episode")
-+        quota = self.budget - len(current)
-+        if quota and len(history) > quota:
-+            scores = self.scorer.score(history, task, query_time)
-+            history = sorted(history, key=lambda item: (-scores[item.uid], item.time, item.uid))
-+        selected = [candidate.uid for candidate in history[:quota]]
-+        selected.extend(candidate.uid for candidate in current)
-+        return self.archive.begin(current, self.budget, selected_ids=selected)
++        return self.archive.begin_step(
++            current, self.budget, lambda patches: self.scorer.score(patches, task, query_time))
 +
 +
 +def _rope(keys, rotary, positions, kind, inverse=False):
@@ -439,4 +434,4 @@ index 0000000..47d7548
 +        else:
 +            assert not torch.equal(actions, baseline)
 +        assert torch.isfinite(actions).all()
-+        assert len(memory.archive.candidates) == (step+1)*16
++        assert len(memory.archive.candidates) == min(memory.budget, (step+1)*16)

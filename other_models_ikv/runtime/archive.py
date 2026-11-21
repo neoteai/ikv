@@ -1,8 +1,7 @@
 """Transactional CPU archive of real, pre-RoPE keys and native values.
 
-GPU residency is bounded by the requested budget. The CPU archive contains all
-committed candidates, including ones not selected this round. There is no
-silent eviction and no heuristic score fallback.
+A bounded step selects history for execution, stages current-frame KV, then
+publishes the score-ranked survivors together across all native layers.
 """
 from __future__ import annotations
 from collections.abc import Mapping
@@ -23,6 +22,24 @@ def _storage_bytes(layers):
                 storage = tensor.untyped_storage()
                 storages[(str(tensor.device), storage.data_ptr())] = storage.nbytes()
     return sum(storages.values())
+
+
+def ranked_patch_ids(candidates, capacity, score_fn):
+    """Return native patch IDs, with deterministic ties and chronological KV order."""
+    if type(capacity) is not int or capacity < 0:
+        raise ValueError("Patch capacity must be a nonnegative integer")
+    candidates = tuple(candidates)
+    if not candidates:
+        return ()
+    scores = score_fn(candidates)
+    ranked = []
+    for candidate in candidates:
+        score = float(scores[candidate.uid])
+        if not math.isfinite(score):
+            raise ValueError("Nonfinite patch score")
+        ranked.append((-score, candidate.time, candidate.uid, candidate))
+    retained = [row[-1] for row in sorted(ranked)[:capacity]]
+    return tuple(c.uid for c in sorted(retained, key=_order))
 
 
 class ArchiveBank:
@@ -53,6 +70,19 @@ class ArchiveBank:
         self._layout = {}
         self.bytes = 0
         self.generation += 1
+
+    def begin_step(self, current, budget, score_fn, *, archive_capacity=None):
+        """Read resident history for execution. Rescore the union only on commit."""
+        current = tuple(current)
+        capacity = budget if archive_capacity is None else archive_capacity
+        if type(capacity) is not int or capacity < 1:
+            raise ValueError("Archive capacity must be a positive patch count")
+        if not current or len(current) > budget or any(c.uid in self._metadata for c in current):
+            raise ValueError("Expected fresh current patches that fit the execution budget")
+        selected = ranked_patch_ids(self.candidates, budget - len(current), score_fn)
+        tx = self.begin(current, budget, selected_ids=(*selected, *(c.uid for c in current)))
+        tx.retention = (capacity, score_fn)
+        return tx
 
     def begin(self, fresh_candidates, budget: int, scores=None, *, score_fn=None,
               selected_ids=None):
@@ -114,6 +144,7 @@ class KVTransaction:
         self._staged = {}
         self._layouts = {}
         self._closed = False
+        self.retention = None
 
     def _check(self):
         if self._closed or self.bank.generation != self.generation:
@@ -187,18 +218,29 @@ class KVTransaction:
         self._check()
         if set(self._staged) != set(range(self.bank.expected_layers)):
             raise RuntimeError("Cannot commit an incomplete set of layers")
+        metadata = self._metadata
+        if self.retention is not None:
+            capacity, score_fn = self.retention
+            retained = ranked_patch_ids(self.candidates, capacity, score_fn)
+            metadata = {uid: metadata[uid] for uid in retained}
         layers = {}
         for layer in range(self.bank.expected_layers):
             payload = dict(self.bank._layers.get(layer, {}))
             payload.update(self._staged[layer])
             if set(payload) != set(self._metadata):
                 raise RuntimeError("Archive metadata and layer payloads disagree")
+            if self.retention is not None:
+                # Compact partial blocks so discarded patches release their storage.
+                keys = torch.stack([payload[uid][0] for uid in metadata])
+                values = torch.stack([payload[uid][1] for uid in metadata])
+                payload = {uid: (keys[i], values[i]) for i, uid in enumerate(metadata)}
             layers[layer] = payload
         size = _storage_bytes(layers)
         if size > self.bank.max_bytes:
             raise MemoryError("CPU KV archive limit exceeded; no candidates were evicted")
         # Publication follows all validations/allocation and is atomic to readers.
-        self.bank._metadata = self._metadata
+        self._check()
+        self.bank._metadata = metadata
         self.bank._layers = layers
         self.bank._layout = self._layouts
         self.bank.bytes = size
