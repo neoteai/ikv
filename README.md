@@ -25,13 +25,14 @@ See the [installation guide](docs/INSTALL.md) for GPU dependencies and the [depl
 
 ## Data
 
-NeoSim-MEM contains 1,059 demonstrations across five tasks. To download the Hidden USB Slot recordings and metadata from ModelScope, run:
+Collect expert demonstrations in NeoSim using the five task policies and collection profiles. Follow the [simulator setup](docs/REPRODUCIBILITY.md#neosim-mem), then run the collector in the NeoSim environment:
 
 ```bash
-export TASK_SOURCE="$PWD/data/neosim_mem_hidden_usb_slot"
-python -m scripts.download_neosim_mem --task neosim_mem_hidden_usb_slot \
-  --episodes all --output "$TASK_SOURCE"
+python -m evaluations.neosim_mem.collect --neosim-root "$NEOSIM_ROOT" \
+  --task neosim_mem_hidden_usb_slot --episodes 10 --start-seed 0 --max-seed 39
 ```
+
+The simulator saves successful demonstrations under `$NEOSIM_ROOT/data/neosim_mem/<task>/<profile>/`. Choose a fresh seed range for additional collection. Check the number of successful episodes after the run because collection also stops at the seed limit.
 
 The scorer annotations contain 7,373 queries over 526 trajectories. The [scorer data instructions](training/parallel_scorer/README.md#supervised-training) describe how to match the source videos and generate the paper’s training and validation manifests.
 
