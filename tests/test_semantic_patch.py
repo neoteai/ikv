@@ -266,3 +266,21 @@ def test_training_config_checks_semantic_manifest_and_assets(tmp_path, monkeypat
     monkeypatch.setattr(semantic, "_identity", lambda cfg: {"weights": "b"})
     with pytest.raises(ValueError, match="assets changed"):
         training_config(config, "ikv", 1, require_ready=False)
+
+
+@pytest.mark.parametrize("backend", ["dinov2_txt", "dinov3_txt"])
+def test_instruction_reference_uses_projected_patches(backend):
+    model = TextModel()
+
+    def project(pixels):
+        cls, raw, _ = model.visual_model.get_backbone_features(pixels)
+        aligned = -raw
+        return (cls, aligned, raw) if backend == "dinov3_txt" else (cls, aligned)
+
+    model.visual_model.get_class_and_patch_tokens = project
+    encoder = FrozenSemanticPatchEncoder(
+        model, TextTokenizer(), backend=backend, prompt="right",
+        image_size=(4, 4), patch_size=2, aligned_patches=True)
+    patches = encoder(torch.zeros(1, 3, 4, 4)).tokens
+    cosine = torch.nn.functional.cosine_similarity(patches, encoder.instruction_reference(), dim=-1)
+    torch.testing.assert_close(cosine.flatten(), torch.tensor([-1., 1., 0., 0.]))

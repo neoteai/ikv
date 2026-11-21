@@ -74,7 +74,9 @@ def check(task, mode='baseline'):
                 f = root / 'ikv_index' / chunk / name
                 try:
                     index_payload = load_dense_index(f, camera_keys=cameras, patch_size=[1, 2, 2], grid_shape=grid, latent_frame_ids=reference['frame_ids'], full_frames=frames, tactile_keys=tactile)
-                    if task.get('features', {}).get('tactile_semantic_backend') == 'dinov2' and 'tactile_dino_features' not in index_payload:
+                    if task['runtime'].get('semantic_encoder', {}).get('task_reference_source') and 'task_reference_dino' not in index_payload:
+                        errors.append(f'Missing task-reference vector {f}')
+                    if (task['runtime'].get('semantic_encoder', {}).get('task_reference_source') or task.get('features', {}).get('tactile_semantic_backend') == 'dinov2') and 'tactile_dino_features' not in index_payload:
                         errors.append(f'Missing real tactile semantic sidecar {f}')
                 except (FileNotFoundError, ValueError) as e:
                     errors.append(str(e))
@@ -210,6 +212,9 @@ def snapshot(task, mode, world_size, destination):
             child = load_task(child_path)
             snapshot(child, mode, world_size, dest / "tasks" / child["name"])
         return
+    if cfg.use_ikv_training and cfg.kv_semantic_encoder.get("task_reference_source"):
+        manifest = json.loads((paths(task)["dataset"] / "features.json").read_text())
+        serve["kv_retention"]["task_reference_dino"] = manifest["task_reference_dino"]
     if cfg.use_ikv_training and cfg.kv_semantic_encoder.get("backend", "dinov2") == "dinov2":
         manifest = json.loads((paths(task)["dataset"] / "features.json").read_text())
         reference = manifest.get("task_reference_dino")

@@ -317,6 +317,19 @@ class FrozenDinoV3PatchEncoder(nn.Module):
         encoder.pretrained_revision = revision
         return encoder
 
+    @torch.inference_mode()
+    def reference(self, image_path):
+        import numpy as np
+        from PIL import Image
+        from .rgb import rgb_tensor
+
+        with Image.open(image_path) as image:
+            rgb = rgb_tensor(np.array(image.convert("RGB")))
+        vector = self(rgb).tokens.float().mean(dim=(0, 1, 2)).cpu()
+        if not torch.isfinite(vector).all() or not vector.norm():
+            raise ValueError("Invalid task-reference observation embedding")
+        return vector
+
     def provenance(self):
         return dict(backend="dinov3", repo_revision=getattr(self,"pretrained_revision",None),
                     backbone_sha256=getattr(self,"backbone_sha256",None),

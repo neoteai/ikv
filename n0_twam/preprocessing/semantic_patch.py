@@ -32,8 +32,8 @@ class FrozenSemanticPatchEncoder(FrozenDinoV3PatchEncoder):
     def __init__(self, model, tokenizer, *, backend, prompt, image_size=(224, 224),
                  patch_size=16, image_mean=(.485, .456, .406),
                  image_std=(.229, .224, .225), task_temperature=.07,
-                 task_bias=0., identity=None):
-        if backend not in ("dinov3_txt", "siglip2"):
+                 task_bias=0., identity=None, aligned_patches=False):
+        if backend not in ("dinov2_txt", "dinov3_txt", "siglip2"):
             raise ValueError("unknown semantic patch backend")
         if not math.isfinite(task_temperature) or task_temperature <= 0:
             raise ValueError("task_temperature must be finite and positive")
@@ -44,6 +44,9 @@ class FrozenSemanticPatchEncoder(FrozenDinoV3PatchEncoder):
         self.tokenizer, self.backend = tokenizer, backend
         self.task_temperature, self.task_bias = task_temperature, task_bias
         self.identity = identity or {}
+        self.aligned_patches = aligned_patches
+        if aligned_patches and backend not in ("dinov2_txt", "dinov3_txt"):
+            raise ValueError('Instruction reference requires the matching dino.txt head')
         self._prompt = None
         self._text = None
         self.set_prompt(prompt)
@@ -77,8 +80,14 @@ class FrozenSemanticPatchEncoder(FrozenDinoV3PatchEncoder):
         self._text = F.normalize(text.detach().float(), dim=-1)
         self._prompt = prompt
 
+    def instruction_reference(self):
+        if not self.aligned_patches:
+            raise ValueError('Instruction reference requires aligned visual tokens')
+        return self._text[0].detach().cpu().clone()
+
     def provenance(self):
         return dict(schema=1, backend=self.backend, assets=self.identity,
+                    **({'patch_space': 'dinotxt_local'} if self.aligned_patches else {}),
                     image_size=list(self.image_size), patch_size=list(self.patch_size),
                     model_dtype=str(next(self.model.parameters()).dtype),
                     image_mean=list(self.image_mean.flatten().tolist()),
@@ -99,7 +108,10 @@ class FrozenSemanticPatchEncoder(FrozenDinoV3PatchEncoder):
         if rgb.ndim == 4 and rgb.shape[-1] == 3 and rgb.shape[1] != 3:
             canonical = rgb.permute(0, 3, 1, 2)
         pixels = self._prepare_pixel_values(canonical.contiguous()).contiguous()
-        if self.backend == "dinov3_txt":
+        if self.backend == "dinov2_txt":
+            _, aligned = self.model.visual_model.get_class_and_patch_tokens(pixels)
+            raw = aligned
+        elif self.backend == "dinov3_txt":
             _, aligned, raw = self.model.visual_model.get_class_and_patch_tokens(pixels)
         else:
             vision = self.model.vision_model
@@ -122,7 +134,7 @@ class FrozenSemanticPatchEncoder(FrozenDinoV3PatchEncoder):
         relevance = torch.sigmoid((cosine - self.task_bias) / self.task_temperature)
         relevance *= (raw.ne(0).any(-1) & aligned.ne(0).any(-1))
         return SemanticPatchOutput(
-            raw.detach().float().reshape(len(rgb), *grid, -1),
+            (aligned if self.aligned_patches else raw).detach().float().reshape(len(rgb), *grid, -1),
             grid, self.image_size, relevance.reshape(len(rgb), *grid).detach())
 
 
@@ -193,7 +205,36 @@ def load_patch_encoder(config, *, device="cpu", prompt=None):
         return FrozenDinoV3PatchEncoder.from_pretrained(
             config["model"], local_files_only=True, device=device,
             image_size=tuple(config.get("image_size", (224, 224))), torch_dtype=dtype)
-    if backend == "dinov3_txt":
+    if backend == "dinov2_txt":
+        if config.get("task_reference_source") != "instruction":
+            raise ValueError("Select instruction for the DINOv2 text adapter")
+        repo = Path(config["repo"]).resolve()
+        sys.path.insert(0, str(repo))
+        try:
+            module = importlib.import_module("dinov2.hub.dinotxt")
+            backbones = importlib.import_module("dinov2.hub.backbones")
+            tokenizer_cls = importlib.import_module("dinov2.hub.text.tokenizer").Tokenizer
+            if not Path(module.__file__).resolve().is_relative_to(repo):
+                raise ValueError("DINOv2 module came from a different checkout")
+            weights = {
+                "dinov2_vitl14_reg4_pretrain.pth": _file(config["backbone_weights"]),
+                "dinov2_vitl14_reg4_dinotxt_tet1280d20h24l_vision_head.pth": _file(config["head_weights"]),
+                "dinov2_vitl14_reg4_dinotxt_tet1280d20h24l_text_encoder.pth": _file(config["text_weights"]),
+            }
+            def load_local(url, **kwargs):
+                return torch.load(weights[Path(urlparse(url).path).name],
+                                  map_location="cpu", weights_only=True)
+            with mock_patch.object(backbones, "_safe_load_state_dict_from_url", load_local), mock_patch.object(
+                    module, "_safe_load_state_dict_from_url", load_local):
+                model = module.dinov2_vitl14_reg4_dinotxt_tet1280d20h24l()
+            with open(_file(config["bpe"]), "rb") as vocab:
+                tokenizer = tokenizer_cls(vocab_path=vocab)
+        finally:
+            sys.path.remove(str(repo))
+        patch = 14
+        mean, std = (.485, .456, .406), (.229, .224, .225)
+        image_size = tuple(config.get("image_size", (224, 224)))
+    elif backend == "dinov3_txt":
         repo = Path(config["repo"]).expanduser().resolve()
         if not (repo / "hubconf.py").is_file():
             raise FileNotFoundError("repo must be a local official DINO checkout")
@@ -245,4 +286,5 @@ def load_patch_encoder(config, *, device="cpu", prompt=None):
         model, tokenizer, backend=backend, prompt=prompt,
         image_size=image_size, patch_size=patch, image_mean=mean, image_std=std,
         task_temperature=float(config.get("task_temperature", .07)),
-        task_bias=float(config.get("task_bias", 0.)), identity=_identity(config))
+        task_bias=float(config.get("task_bias", 0.)), identity=_identity(config),
+        aligned_patches=config.get('task_reference_source') == 'instruction')

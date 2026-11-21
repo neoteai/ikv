@@ -219,7 +219,7 @@ def training_config(task, mode, world_size, *, require_ready=True):
     if semantic_enabled and ikv:
         if cfg.kv_retention.get('version', 2) != 2:
             raise ValueError('semantic patch scoring requires IKV retention version 2')
-        cfg.kv_retention['task_weight'] = float(task.get('features', {}).get('task_weight', 1.0))
+        cfg.kv_retention['task_weight'] = float(task.get('features', {}).get('task_weight', 0.0 if cfg.kv_semantic_encoder.get('task_reference_source') else 1.0))
         cfg.kv_retention['content_threshold'] = float(task.get('features', {}).get('content_threshold', 0.75))
         manifest_path = paths(task)['dataset'] / 'features.json'
         if not manifest_path.is_file():
@@ -231,7 +231,11 @@ def training_config(task, mode, world_size, *, require_ready=True):
         if not cfg.kv_semantic_provenance:
             raise ValueError('Feature manifest lacks semantic provenance')
         from n0_twam.preprocessing.semantic_patch import _identity
-        if cfg.kv_semantic_provenance.get('assets') != _identity(cfg.kv_semantic_encoder):
+        if cfg.kv_semantic_encoder.get('backend') == 'dinov3':
+            weights = Path(cfg.kv_semantic_encoder['model']) / 'dinov3_encoder.json'
+            if json.loads(weights.read_text())['sha256'] != cfg.kv_semantic_provenance.get('backbone_sha256'):
+                raise ValueError('DINOv3 model differs from feature build')
+        elif cfg.kv_semantic_provenance.get('assets') != _identity(cfg.kv_semantic_encoder):
             raise ValueError('Semantic model assets changed since feature build; regenerate features')
     cfg.wan22_pretrained_model_name_or_path = runtime.get('model_path', runtime['base_checkpoint'])
     cfg.empty_emb_path = str(Path(cfg.wan22_pretrained_model_name_or_path) / 'empty_emb.pt')

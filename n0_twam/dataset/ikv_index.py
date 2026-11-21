@@ -14,7 +14,7 @@ def load_dense_index(path, *, camera_keys, patch_size, grid_shape,
             raise ValueError(f"dense IKV index {name} differs from encoded video")
     if semantic_expected is not None and payload.get("semantic_provenance") != semantic_expected:
         raise ValueError("semantic cache backend/assets/prompt/preprocessing changed; regenerate sidecars")
-    if require_task and "task_relevance" not in payload:
+    if require_task and "task_relevance" not in payload and "task_reference_dino" not in payload:
         raise ValueError("task scoring requires regenerated semantic sidecars")
     spatial = grid_shape[0]*grid_shape[1]
     result = {}

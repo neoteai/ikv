@@ -2,12 +2,9 @@
 import hashlib
 from pathlib import Path
 
-import numpy as np
-from PIL import Image
 import torch
 
 from .dinov3 import FrozenDinoV3PatchEncoder
-from .rgb import rgb_tensor
 
 
 class FrozenDinoV2PatchEncoder(FrozenDinoV3PatchEncoder):
@@ -35,12 +32,3 @@ class FrozenDinoV2PatchEncoder(FrozenDinoV3PatchEncoder):
 
     def provenance(self):
         return dict(super().provenance(), backend="dinov2")
-
-    @torch.inference_mode()
-    def reference(self, image_path):
-        with Image.open(image_path) as image:
-            rgb = rgb_tensor(np.array(image.convert("RGB")))
-        vector = self(rgb).tokens.float().mean(dim=(0, 1, 2)).cpu()
-        if not torch.isfinite(vector).all() or not vector.norm():
-            raise ValueError("Invalid task-reference observation embedding")
-        return vector
