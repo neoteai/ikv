@@ -25,7 +25,9 @@ def scorer_history(scorer, arguments, history_rows, budget):
     """Map frozen scorer cells to native history slots; current patches remain context."""
     if scorer.training:
         raise ValueError("Set the scorer to evaluation mode")
-    scores = scorer(**arguments)
+    device = arguments["features"].device
+    with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
+        scores = scorer(**arguments).float()
     rows = torch.as_tensor(history_rows, device=scores.device)
     if rows.ndim != 2 or rows.shape[1] == 0 or rows.dtype != torch.long:
         raise ValueError("Expected a native-slot by scorer-cell integer map")
