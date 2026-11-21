@@ -19,3 +19,19 @@ Set `IKV_ROOT` to the IKV checkout before applying the patch. The [policy
 adapter](model.py) implements the XPolicyLab interface for the official
 RoboDojo evaluation harness. Set `OPENDM_ROOT` in the policy process to the
 patched checkout so it can load the experiment configuration and model.
+
+## Executor training
+
+Apply the training extension after the upstream integration.
+
+```sh
+git apply "$IKV_ROOT/other_models_ikv/dm05/training.patch"
+```
+
+Prepare each training example with a boolean `ikv_history_keep` in native
+historical patch order. Use `other_models_ikv.runtime.training.heuristic_history`
+with world-time metadata for the first stage. Continue from its executor
+checkpoint with `scorer_history` for the second stage, using the frozen scorer,
+the query packet and the map from native slots to scorer cells. Both stages
+use the upstream optimizer and flow-matching loss.
+Supply the mask on each example before TrainingCollator padding.

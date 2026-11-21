@@ -1,0 +1,51 @@
+diff --git a/src/vpp2/models/wan21_14b/vpp2.py b/src/vpp2/models/wan21_14b/vpp2.py
+index b7134a0..fa5b002 100644
+--- a/src/vpp2/models/wan21_14b/vpp2.py
++++ b/src/vpp2/models/wan21_14b/vpp2.py
+@@ -1355,6 +1355,11 @@ class VPP2(torch.nn.Module):
+             video_tokens_per_frame=int(video_pre["meta"]["tokens_per_frame"]),
+             device=video_tokens.device,
+         )
++        if sample.get("ikv_history_keep") is not None:
++            from other_models_ikv.runtime.training import video_attention
++            attention_mask = video_attention(attention_mask, sample["ikv_history_keep"], video_tokens,
++                                             condition_latents.shape[2], int(video_pre["meta"]["tokens_per_frame"]),
++                                             attention_mask.shape[0])
+         tokens_out = self.mot(
+             embeds_all={"video": video_tokens, "action": action_tokens},
+             attention_mask=attention_mask,
+diff --git a/src/vpp2/models/wan21_14b/wan21.py b/src/vpp2/models/wan21_14b/wan21.py
+index 96396b5..0e34632 100644
+--- a/src/vpp2/models/wan21_14b/wan21.py
++++ b/src/vpp2/models/wan21_14b/wan21.py
+@@ -529,6 +529,7 @@ class Wan21VideoModel(torch.nn.Module):
+             timestep,
+         )
+         pred = self.dit(
++            ikv_history_keep=sample.get("ikv_history_keep"),
+             x=noisy_latents,
+             timestep=timestep,
+             context=inputs["context"],
+diff --git a/src/vpp2/models/wan21_14b/wan_video_dit.py b/src/vpp2/models/wan21_14b/wan_video_dit.py
+index 753b2cd..acbd830 100644
+--- a/src/vpp2/models/wan21_14b/wan_video_dit.py
++++ b/src/vpp2/models/wan21_14b/wan_video_dit.py
+@@ -575,6 +575,7 @@ class WanVideoDiT(nn.Module):
+         condition_latents=None,
+         **kwargs,
+     ):
++        keep = kwargs.pop("ikv_history_keep", None)
+         pre = self.pre_dit(
+             x=x,
+             timestep=timestep,
+@@ -592,6 +593,10 @@ class WanVideoDiT(nn.Module):
+                 int(pre["meta"]["tokens_per_frame"]),
+                 tokens.device,
+             )
++        if keep is not None:
++            from other_models_ikv.runtime.training import video_attention
++            self_attn_mask = video_attention(self_attn_mask, keep, tokens, condition_latents.shape[2],
++                                             int(pre["meta"]["tokens_per_frame"]), tokens.shape[1])
+         for block in self.blocks:
+             if self.use_gradient_checkpointing:
+                 tokens = gradient_checkpoint_forward(

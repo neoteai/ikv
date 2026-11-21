@@ -1,0 +1,23 @@
+diff --git a/opendm/data/collator.py b/opendm/data/collator.py
+index 974de92..e29fc37 100644
+--- a/opendm/data/collator.py
++++ b/opendm/data/collator.py
+@@ -78,6 +78,18 @@ class TrainingCollator:
+             padded_attention_mask.append(attention_mask)
+             padded_token_type_ids.append(token_type_ids)
+ 
++        for row, instance in enumerate(instances):
++            keep = instance.get("ikv_history_keep")
++            if keep is None:
++                continue
++            from opendm.model.dm05.dm05_utils import HISTORY_PAD_TOKEN_ID
++            slots = instance["history_mask"].flatten().nonzero().flatten()
++            keep = torch.as_tensor(keep, device=slots.device)
++            if keep.dtype != torch.bool or keep.numel() != slots.numel() or (slots >= max_len).any():
++                raise ValueError("Expected an untruncated native history plan")
++            ids = padded_input_ids[row].clone()
++            ids[0, slots[~keep.flatten()]] = HISTORY_PAD_TOKEN_ID
++            padded_input_ids[row] = ids
+         batch["input_ids"] = torch.cat(padded_input_ids, dim=0)
+         batch["attention_mask"] = torch.cat(padded_attention_mask, dim=0)
+         batch["token_type_ids"] = torch.cat(padded_token_type_ids, dim=0)

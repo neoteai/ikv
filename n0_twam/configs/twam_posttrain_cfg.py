@@ -11,7 +11,7 @@ expert cannot take an empty token sequence).
 Pool layout (scripts/build_task_pool.py):
   <POOL>/{train,val}/<repo>  +  norm_stat_absee.json / norm_stat.json
 
-Edit the EDIT-ME block, then `NGPU=8 bash run_posttrain.sh`.
+Launch executor training with ikv-task train and the matching task configuration.
 """
 import json
 from pathlib import Path
