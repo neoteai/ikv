@@ -140,7 +140,12 @@ def make_lingbot(spec, rank, local_rank, world):
     cfg.update(spec["model_config"])
     cfg.update(spec.get("training", {}))
     cfg.norm_stat = json.loads(Path(spec["normalization"]).read_text())
-    cfg.used_action_channel_ids = [14,15,16,17,18,19,28,21,22,23,24,25,26,29]
+    if 'used_action_channel_ids' not in spec['model_config']:
+        cfg.used_action_channel_ids = [14,15,16,17,18,19,28,21,22,23,24,25,26,29]
+    channels = cfg.used_action_channel_ids
+    if (not channels or any(type(i) is not int or not 0 <= i < cfg.action_dim for i in channels)
+            or len(set(channels)) != len(channels)):
+        raise ValueError('Expected distinct native action channel IDs within action_dim')
     configure_memory(cfg, spec)
     cfg.rank, cfg.local_rank, cfg.world_size = rank, local_rank, world
     cfg.save_root = spec["save_root"]

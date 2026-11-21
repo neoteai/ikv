@@ -58,7 +58,7 @@ def run(retention_version=2):
                 if ikv:
                     retention = dict(top_k=2)
                     if retention_version == 2:
-                        retention.update(version=2, video_capacity=4, action_capacity=4, tactile_capacity=4)
+                        retention.update(version=2, task_reference_dino=[1.0, 0.0], video_capacity=4, action_capacity=4, tactile_capacity=4)
                         data['latent_dict']['dense_dino_features'] = torch.ones(1,3,4,2,device='cuda')
                         data['latent_dict']['frame_neoforce_features'] = torch.ones(1,3,2,device='cuda')
                     data['ikv_training'] = dict(capacity=12, retention=retention)

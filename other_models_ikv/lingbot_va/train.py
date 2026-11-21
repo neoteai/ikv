@@ -7,7 +7,6 @@ import torch.distributed as dist
 from torch.utils.data import DataLoader, DistributedSampler
 from torch.distributed.checkpoint.state_dict import get_model_state_dict, StateDictOptions
 from safetensors.torch import save_file
-from n0_twam.dataset.lerobot_latent_dataset import MultiLatentLeRobotDataset
 from n0_twam.task_pipeline.checkpoint import save_training_state, rng_state, restore_rng
 from training.memory.selection import support_from_plan
 
@@ -62,6 +61,7 @@ def trainer_class(upstream):
                 sampler=sampler, num_workers=config.load_worker)
             self.val_loader = None
             if getattr(config, "val_dataset_path", None):
+                from n0_twam.dataset.lerobot_latent_dataset import MultiLatentLeRobotDataset
                 vc = copy.deepcopy(config); vc.dataset_path=vc.val_dataset_path; vc.cfg_prob=0.
                 dataset = MultiLatentLeRobotDataset(vc)
                 # No DistributedSampler padding/duplicates in validation metrics.

@@ -19,7 +19,7 @@ python -m training.memory.prepare_plans \
   --output "$PLAN_ROOT"
 ```
 
-The encoder manifest contains the pinned Hub revision and file digests. Set `model` to `lingbot`, `mode` to `scorer`, and `binding` to the resulting `binding.json` in the training JSON. Set `source_root` to the upstream checkout, `normalization` to the action statistics JSON, `save_root` to the run directory and `model_config` to the native model and dataset configuration. Launch from the IKV checkout in the LingBot training environment:
+The encoder manifest contains the pinned Hub revision and file digests. Set `model` to `lingbot`, `mode` to `scorer`, and `binding` to the resulting `binding.json` in the training JSON. Set `source_root` to the upstream checkout, `normalization` to the action statistics JSON, `save_root` to the run directory and `model_config` to the native model and dataset configuration. Set `model_config.used_action_channel_ids` in dataset column order to map measured actions to native model channels. The default maps 14 dual-arm action channels. Launch from the IKV checkout in the LingBot training environment:
 
 ```sh
 torchrun --standalone --nproc-per-node=1 -m other_models_ikv.lingbot_va.train_cli --config "$TRAIN_CONFIG"
