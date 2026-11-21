@@ -148,3 +148,63 @@ def test_prediction_pair_restores_grounded_native_layers():
         forward(1, 1, action=True)
     assert_cache_equal(before, cache_snapshot(model))
     torch.testing.assert_close(state, policy.snapshot(), rtol=0, atol=0)
+
+
+@torch.no_grad()
+def test_fm_archive_trace_matches_streamed_layer_keys_and_values():
+    from copy import deepcopy
+    from n0_twam.models.ikv_training import run_ikv_masked_training
+    from training.parallel_scorer.archive import replay_history
+    from test_global_kv_retention import tiny_model
+
+    torch.manual_seed(23)
+    online = tiny_model(False).mot
+    packed = deepcopy(online)
+    policy = FrozenMemoryRetention("cpu", lambda n, cells, t: -torch.tensor(cells).float(),
+                                   (2, 22), observed_prefix=lambda: 4)
+    online.retention_policies["test"] = policy
+    # Four video/action frames, two RGB patches and one action position per frame.
+    video = 2*torch.arange(4).repeat_interleave(2)
+    action = 2*torch.arange(4)+1
+    phase = torch.cat((video, video, action, action))
+    clean = torch.tensor([False]*8+[True]*8+[False]*4+[True]*4)
+    kind = torch.tensor([0]*16+[1]*8)
+    layout = dict(seq=torch.zeros_like(phase), phase=phase, clean=clean, kind=kind)
+    trace = []
+    times = torch.arange(3).repeat_interleave(2)
+    replay_history(times, torch.zeros_like(times), 2, [2,0], lambda ids,t: -ids.float(), trace)
+    spec = dict(target_phase=6, video_scores=torch.tensor([0,0,0,0,1,1,0,0]), budgets=[2,22,0])
+    memory = dict(layout=layout, splits=[8,8,4,4,0,0,0], rows=dict(world_time_id=phase.float()/2),
+                  config=dict(capacity=24, compact_attention=True, scorer_query=spec, archive_execution=trace))
+    hidden = torch.randn(1,24,4)
+    text = torch.randn(1,3,4)
+    ts, emb = torch.randn(1,24,6,4), torch.randn(1,24,4)
+    rope = torch.polar(torch.ones(1,24,1,2), torch.randn(1,24,1,2))
+    reference = []
+    for attention in packed.shared_attn:
+        attention.register_forward_pre_hook(lambda module,args: reference.append((args[1],args[2])))
+    run_ikv_masked_training(packed, hidden, text, ts, emb, rope, memory)
+    assert len(reference) == 2
+    streamed = []
+    for attention in online.shared_attn:
+        attention.register_forward_pre_hook(lambda module,args: streamed.append((args[1],args[2])))
+    for stage in range(5):
+        streamed.clear()
+        is_action = stage % 2
+        idx = torch.where(clean & (phase == stage))[0]
+        n = len(idx)
+        splits = [0,n,n,n] if not is_action else [0,0,n,n]
+        slices = list(zip(online.expert_names, splits, splits[1:]))
+        metadata = {k:v[:n] for k,v in rows(stage//2,1,is_action).items()}
+        online(hidden[:,idx], text, ts[:,idx], emb[:,idx], rope[:,idx], slices,
+               cache_name="test", update_cache=2, cache_metadata=metadata)
+        for layer, attention in enumerate(online.shared_attn):
+            for actual, expected in zip(streamed[layer], reference[layer]):
+                torch.testing.assert_close(actual, expected[:,idx], rtol=2e-5, atol=3e-6)
+            cache = attention.attn_caches["test"]
+            ids = policy.data["memory_id"][cache["mask"]]
+            patch = ids//2
+            address = torch.where(ids%2 == 0, 8 + patch//192*2 + patch%192, 20 + patch//12)
+            for name, values in zip(("k","v"),reference[layer]):
+                torch.testing.assert_close(cache[name][:,cache["mask"]], values[:,address],
+                                           rtol=2e-5, atol=3e-6)

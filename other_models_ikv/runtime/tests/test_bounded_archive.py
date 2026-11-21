@@ -60,10 +60,12 @@ def test_grpo_history_matches_online_residents_and_execution_ids():
         return (ids * (int(time) + 1) % 7).float()
 
     executed = []
+    committed = []
     for t in range(7):
         trace = []
         past = replay_history(times, modes, t, [capacity, 0], score, trace)
-        assert [sorted(step.tolist()) for step in trace] == executed
+        assert [sorted(read.tolist()) for read, _ in trace] == executed
+        assert [kept.tolist() for _, kept in trace] == committed
         assert past.tolist() == [int(uid) for uid in bank.candidate_ids]
         fresh = [Candidate(f"{i:02}", t, (Region(str(t), 0),)) for i in (2*t, 2*t+1)]
 
@@ -81,6 +83,7 @@ def test_grpo_history_matches_online_residents_and_execution_ids():
             actual, _, valid = tx.layer(layer, keys, -keys)
             assert actual[:, valid].flatten().tolist() == [i+100*layer for i in expected]
         tx.commit()
+        committed.append([int(uid) for uid in bank.candidate_ids])
 
 
 def test_executor_training_scores_only_resident_history():

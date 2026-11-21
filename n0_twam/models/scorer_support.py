@@ -48,13 +48,21 @@ def apply_scorer_support(plan, memory, spec):
         if len(frames) + 1 != target // 2:
             raise ValueError("Archive replay must cover every earlier observed frame")
         support = torch.zeros(target + 2, len(seq), dtype=torch.bool, device=seq.device)
-        for frame, addresses in enumerate([*frames, None]):
-            obs = (selected & (kind != 1)).nonzero().flatten() if addresses is None else native[addresses]
-            for stage in (2 * frame, 2 * frame + 1):
+        query_read = (selected & (kind != 1)).nonzero().flatten()
+        stages = [(native[read], native[retained]) for read, retained in frames]
+        # The query row supplies the sampled execution set. Earlier action
+        # groundings read the visual archive after the real observation commits.
+        for frame, observations in enumerate([*stages, (query_read, query_read)]):
+            for branch, obs in enumerate(observations):
+                stage = 2 * frame + branch
                 support[stage, obs[phase[obs] < stage]] = True
                 action = torch.where((seq == 0) & clean & (kind == 1) & (phase < stage))[0]
-                if budgets[1]:
-                    support[stage, action[-budgets[1]:]] = True
+                incoming = ((seq == 0) & clean & (kind == 1) & (phase == stage)).sum().item()
+                room = budgets[1] - incoming
+                if room < 0:
+                    raise ValueError("Current action patches exceed action capacity")
+                if room:
+                    support[stage, action[-room:]] = True
         support[target:] = selected
         plan = dict(clean=support, noisy=support)
     result = dict(plan, noisy=plan["noisy"].clone())

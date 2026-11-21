@@ -36,7 +36,7 @@ def replay_history(times, modes, query_time, capacities, score, execution=None):
                     raise ValueError("Current patches exceed modality capacity")
                 order = pre_scores[pool].argsort(descending=True, stable=True)[:quota]
                 selected.extend((resident[pool[order]], current))
-            execution.append(torch.cat(selected))
+            read = torch.cat(selected)
         candidates = torch.cat((resident, fresh))
         logits = score(candidates, time).to(times.device)
         if logits.shape != candidates.shape or not torch.isfinite(logits).all():
@@ -48,4 +48,6 @@ def replay_history(times, modes, query_time, capacities, score, execution=None):
             retained.append(pool[order])
         # Preserve chronological/native order for exact-score ties at the next step.
         resident = candidates[torch.cat(retained).sort().values]
+        if execution is not None:
+            execution.append((read, resident))
     return resident
