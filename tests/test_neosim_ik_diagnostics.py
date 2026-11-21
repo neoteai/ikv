@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 SPEC = importlib.util.spec_from_file_location(
-    "neosim_ik_diagnostics", Path(__file__).parents[1] / "example_client/neosim_ik_diagnostics.py")
+    "neosim_ik_diagnostics", Path(__file__).parents[1] / "examples/clients/neosim_ik_diagnostics.py")
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 

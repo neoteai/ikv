@@ -37,13 +37,13 @@ and `text_encoder/` — the video encoder also precomputes the text embeddings).
 
 ```bash
 # video latents (RGB cameras; tactile streams are handled by the next script)
-python script/encode_lerobot_n0_latents.py --dataset-root /path/to/your_repo \
+python scripts/encode_lerobot_n0_latents.py --dataset-root /path/to/your_repo \
     --model-path /path/to/base-model
 
 # tactile latents (global = diffusion target, local = observed input).
 # --local-mode current is part of the recipe: the local stream feeds the action
 # expert the CURRENT observed tactile frame.
-python script/encode_tactile_latent.py --dataset-root /path/to/your_repo \
+python scripts/encode_tactile_latent.py --dataset-root /path/to/your_repo \
     --model-path /path/to/base-model --mode both --local-mode current \
     --tactile-keys observation.images.tactile_a observation.images.tactile_b
 ```
@@ -54,7 +54,7 @@ the dataset under `latents/` and `latents_tactile/`.
 ## 3. Build the task pool + normalization stats
 
 ```bash
-python script/build_task_pool.py --data /path/to/your_repo --pool /path/to/pools/my_task
+python scripts/build_task_pool.py --data /path/to/your_repo --pool /path/to/pools/my_task
 ```
 
 This creates `<pool>/train|val/<repo>` symlinks and computes the action norm stats
@@ -70,7 +70,7 @@ Add `--dual-arm` for 20-dim dual-arm repos. Keep the stats **fixed** for the who
 run. The `*_raw_report.json` audit file records the raw quantiles and every rule
 applied — check it once before training (dead channels, gripper bounds).
 
-> `script/build_segment_index.py` can additionally build a human-readable index
+> `scripts/build_segment_index.py` can additionally build a human-readable index
 > over multi-repo buckets; single-task post-training does not need it.
 
 ## 4. Configure

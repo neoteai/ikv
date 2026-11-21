@@ -81,7 +81,7 @@ for _i, _j in enumerate(cfg.used_action_channel_ids):
 cfg.inverse_used_action_channel_ids = _inverse
 
 # Action normalization: q01/q99 quantiles. Placeholder until you compute stats
-# (script/build_task_pool.py); train.py and the server refuse to run on it.
+# (scripts/build_task_pool.py); train.py and the server refuse to run on it.
 cfg.action_norm_method = "q01q99"
 cfg.norm_stat = {"q01": [-1.0] * 20, "q99": [1.0] * 20}
 

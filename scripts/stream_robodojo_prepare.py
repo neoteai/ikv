@@ -127,7 +127,7 @@ def orchestrate(root, cpu_workers, role='all'):
 
         def convert(name):
             with (root / "logs" / (name + ".log")).open("a") as log:
-                subprocess.run([sys.executable, "script/task_pipeline.py", "prepare",
+                subprocess.run([sys.executable, "scripts/task_pipeline.py", "prepare",
                     "--task", str(root / "tasks" / (name + ".json")), "--stage", "convert"],
                     cwd=REPO, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
             print("CONVERTED_TASK", name, flush=True)
@@ -161,7 +161,7 @@ def orchestrate(root, cpu_workers, role='all'):
             import torch
             provenance = torch.load(dense[0], map_location='cpu', weights_only=True)['semantic_provenance']
             atomic_json(data / 'features.json', dict(task_fingerprint=fingerprint(item), episodes=100, dino_model=item['runtime']['dino_model'], semantic_provenance=provenance, neoforce='unavailable; zero width', threshold=None))
-            subprocess.run([sys.executable, 'script/task_pipeline.py', 'prepare', '--task', str(root / 'tasks' / (name + '.json')), '--stage', 'pool'], cwd=REPO, env=env, check=True)
+            subprocess.run([sys.executable, 'scripts/task_pipeline.py', 'prepare', '--task', str(root / 'tasks' / (name + '.json')), '--stage', 'pool'], cwd=REPO, env=env, check=True)
         errors = check(task, 'ikv')
         if errors:
             raise RuntimeError(str(errors[:25]))
@@ -176,7 +176,7 @@ def orchestrate(root, cpu_workers, role='all'):
         while not (root / 'FOUR_GPU_PREFLIGHT_PASSED').exists():
             time.sleep(10)
         with (root / 'logs' / 'train.log').open('a') as log:
-            subprocess.run([sys.executable, 'script/task_pipeline.py', 'train', '--task', str(root / 'all35.json'), '--mode', 'ikv', '--gpus', '4'], cwd=REPO, env=dict(env, CUDA_VISIBLE_DEVICES='0,1,2,3', IKV_COMPACT_ATTENTION='1', IKV_COMPACT_MAX_PACKED_KEYS='65536'), stdout=log, stderr=subprocess.STDOUT, check=True)
+            subprocess.run([sys.executable, 'scripts/task_pipeline.py', 'train', '--task', str(root / 'all35.json'), '--mode', 'ikv', '--gpus', '4'], cwd=REPO, env=dict(env, CUDA_VISIBLE_DEVICES='0,1,2,3', IKV_COMPACT_ATTENTION='1', IKV_COMPACT_MAX_PACKED_KEYS='65536'), stdout=log, stderr=subprocess.STDOUT, check=True)
     finally:
         for child in children:
             if child.poll() is None:

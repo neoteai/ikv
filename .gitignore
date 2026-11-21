@@ -14,3 +14,10 @@ checkpoints/
 train_out/
 wandb/
 .DS_Store
+
+# Local training and evaluation outputs
+/runs/
+/results/
+*.log
+*.sqlite
+*.sqlite-*

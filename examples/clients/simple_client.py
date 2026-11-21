@@ -7,10 +7,10 @@ stack and a template for wiring a real robot or simulator. For full closed-loop
 evaluation use the NeoSim clients (see docs/DEPLOY.md).
 
   # post-trained checkpoint server (config: posttrain_server)
-  python example_client/simple_client.py --port 29601
+  python examples/clients/simple_client.py --port 29601
 
   # released pretrain checkpoint server (config: twam_server)
-  python example_client/simple_client.py --port 29601 --pretrain
+  python examples/clients/simple_client.py --port 29601 --pretrain
 
 NOTE: unset http_proxy / https_proxy in the client shell — Python websockets
 does not honor NO_PROXY CIDRs and a proxy breaks the handshake.
@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-REPO = Path(__file__).resolve().parent.parent
+REPO = Path(__file__).resolve().parents[2]
 import sys  # noqa: E402
 
 sys.path.insert(0, str(REPO))
@@ -61,13 +61,13 @@ def main():
         cams = ["observation.images.third_view",
                 "observation.images.left_wrist_view",
                 "observation.images.right_wrist_view"]
-        img_dir = REPO / "example_client" / "cam_test"
+        img_dir = REPO / "examples/clients" / "cam_test"
         name_map = {k: f"{k}.png" for k in cams}
         tacs = []
     else:
         # posttrain defaults (single-arm NeoSim tasks): top + wrist_l, 2 tactile
         cams = ["observation.images.top", "observation.images.wrist_l"]
-        img_dir = REPO / "example_client" / "twam"
+        img_dir = REPO / "examples/clients" / "twam"
         name_map = {k: f"{k}.png" for k in cams}
         tacs = ["observation.images.tactile_a", "observation.images.tactile_b"]
 

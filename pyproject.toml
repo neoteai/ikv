@@ -46,6 +46,7 @@ dependencies = [
 
 [project.scripts]
 ikv-task = "n0_twam.task_pipeline.cli:main"
+ikv-neoreal = "evaluations.neoreal_mem.run:main"
 ikv-neosim = "evaluations.neosim_mem.run:main"
 
 [project.optional-dependencies]
@@ -66,8 +67,8 @@ repository = "https://github.com/genalyu/ikv"
 
 [tool.setuptools.packages.find]
 namespaces = false
-include = ["script", "n0_twam*", "ikv_runtime*", "training", "training.*",
-           "evaluations", "evaluations.neosim_mem", "other_models_ikv", "other_models_ikv.lingbot_va"]
+include = ["scripts", "n0_twam*", "ikv_runtime*", "training", "training.*",
+           "evaluations", "evaluations.neosim_mem", "evaluations.neoreal_mem", "other_models_ikv", "other_models_ikv.lingbot_va"]
 exclude = ["ikv_runtime.tests*"]
 
 [tool.setuptools.package-data]
@@ -75,7 +76,7 @@ exclude = ["ikv_runtime.tests*"]
 "training.memory" = ["prompts/*.txt"]
 "n0_twam.preprocessing" = ["sys2_prompt.txt"]
 "other_models_ikv" = ["README.md", "dm05/LICENSE", "dm05/README.md", "dm05/model.py", "dm05/upstream.patch",
-                      "vpp2_hwm/README.md", "vpp2_hwm/manifest.json", "vpp2_hwm/*.patch"]
+                      "vpp2/README.md", "vpp2/upstream.patch", "hwm0/README.md", "hwm0/upstream.patch"]
 "other_models_ikv.lingbot_va" = ["upstream.patch", "README.md"]
 "evaluations.neosim_mem" = ["prompts.json", "neosim.patch", "simulator/envs/*.py", "simulator/envs/robot/*.py", "simulator/task_config/*.yml"]
 

@@ -29,7 +29,7 @@ NeoSim-MEM contains 1,059 demonstrations across five tasks. To download the Hidd
 
 ```bash
 export TASK_SOURCE="$PWD/data/neosim_mem_hidden_usb_slot"
-python -m script.download_neosim_mem --task neosim_mem_hidden_usb_slot \
+python -m scripts.download_neosim_mem --task neosim_mem_hidden_usb_slot \
   --episodes all --output "$TASK_SOURCE"
 ```
 
@@ -50,6 +50,8 @@ python -m evaluations.neosim_mem.run --help
 ```
 
 Follow the [NeoSim-MEM setup and evaluation command](docs/REPRODUCIBILITY.md#neosim-mem) to install the task definitions and connect the policy endpoint. The task determines the arm count and instruction. The runner defaults to 100 episodes per task and records the client revision by content hash, rollout log and per-seed outcomes. Use the official RoboDojo evaluation harness for RoboDojo tasks.
+
+The [NeoReal-mem physical evaluation protocol](evaluations/neoreal_mem/README.md) covers five tasks with 30 operator-scored trials per task.
 
 ## Attribution
 

@@ -81,7 +81,7 @@ class Trainer:
         _q01 = [float(v) for v in _ns.get('q01', [])]
         _q99 = [float(v) for v in _ns.get('q99', [])]
         if _q01 and _q01 == [-1.0] * len(_q01) and (_q99 == [1.0] * len(_q99)):
-            raise RuntimeError(f"norm_stat is the [-1, 1] placeholder — the stats file was missing when the config was imported (norm_stat_path={getattr(config, 'norm_stat_path', None)!r}). Compute the norm stats (script/build_task_pool.py) before training.")
+            raise RuntimeError(f"norm_stat is the [-1, 1] placeholder — the stats file was missing when the config was imported (norm_stat_path={getattr(config, 'norm_stat_path', None)!r}). Compute the norm stats (scripts/build_task_pool.py) before training.")
         logger.info('Loading models...')
         logger.info('Loading transformer...')
         if hasattr(config, 'resume_from') and config.resume_from:

@@ -19,7 +19,7 @@ The output layout mirrors `encode_lerobot_n0_latents.py`:
     <dataset>/latents_tactile/local /chunk-XXX/observation.images.tactile_*/episode_*_*_*.pth
 
 Usage (recommended):
-    python script/encode_tactile_latent.py \
+    python scripts/encode_tactile_latent.py \
         --dataset-root /path/to/your_lerobot_repo \
         --model-path /path/to/base-model \
         --height 128 --width 128 \

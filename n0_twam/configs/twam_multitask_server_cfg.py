@@ -65,7 +65,7 @@ if _POOL.is_dir():
     assert _per_path.is_file(), (
         f"multi-task pool {_POOL} has no {_per_path.name} — per-task stats are "
         "required; the pool-level file is a training-only fallback (see "
-        "script/build_task_pool.py)")
+        "scripts/build_task_pool.py)")
     _per = json.loads(_per_path.read_text())
     assert _TASK in _per, (
         f"task {_TASK!r} not in {_per_path.name} — available: {sorted(_per)}")

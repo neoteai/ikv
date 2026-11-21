@@ -4,7 +4,7 @@
 Inherits twam_posttrain_cfg wholesale so every serve-critical field (norm,
 keys, action space, ablation switches) has a single source of truth; only
 server-mode fields are overridden. Point wan22_pretrained_model_name_or_path
-at a bundle from script/make_serve_bundle.py, then:
+at a bundle from scripts/make_serve_bundle.py, then:
 
     python -m n0_twam.n0_twam_server --config-name posttrain_server --port 29601
 """
@@ -30,7 +30,7 @@ s.host = "0.0.0.0"
 s.port = 29601                     # --port on the command line overrides this
 
 # serve bundle: transformer/ (your post-trained ckpt) + vae/ tokenizer/
-# text_encoder/ symlinked from the base model — see script/make_serve_bundle.py.
+# text_encoder/ symlinked from the base model — see scripts/make_serve_bundle.py.
 s.wan22_pretrained_model_name_or_path = "/path/to/serve-bundle"
 s.resume_from = None
 s.save_root = "/path/to/serve-output"      # per-infer dumps land here; must be writable

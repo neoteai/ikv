@@ -14,11 +14,11 @@ TACTILE_SEMANTIC_SIDECARS.md.
 
 ## Task CLI
 
-    python script/task_pipeline.py prepare --task /path/to/task.json --stage all --device cuda
-    python script/task_pipeline.py check --task /path/to/task.json --mode baseline
-    python script/task_pipeline.py check --task /path/to/task.json --mode ikv
-    python script/task_pipeline.py train --task /path/to/task.json --mode baseline --gpus 8
-    python script/task_pipeline.py train --task /path/to/task.json --mode ikv --gpus 8
+    python scripts/task_pipeline.py prepare --task /path/to/task.json --stage all --device cuda
+    python scripts/task_pipeline.py check --task /path/to/task.json --mode baseline
+    python scripts/task_pipeline.py check --task /path/to/task.json --mode ikv
+    python scripts/task_pipeline.py train --task /path/to/task.json --mode baseline --gpus 8
+    python scripts/task_pipeline.py train --task /path/to/task.json --mode ikv --gpus 8
 
 The task training object owns steps, save interval, LR and accumulation. Full
 checkpoint resume preserves optimizer, scheduler, rank RNG and data position.

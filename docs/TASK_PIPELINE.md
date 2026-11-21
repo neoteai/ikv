@@ -7,13 +7,13 @@ Task JSON specifies source format/path, prompt, robot camera/tactile mapping,
 action representation, model paths and training recipe. Combined child tasks
 retain their independent topology, action channels and normalization.
 
-    python script/task_pipeline.py prepare --task /path/to/task.json --stage convert
-    python script/task_pipeline.py prepare --task /path/to/task.json --stage rgb --device cuda
-    python script/task_pipeline.py prepare --task /path/to/task.json --stage tactile --device cuda
-    python script/task_pipeline.py prepare --task /path/to/task.json --stage features --device cuda
-    python script/task_pipeline.py prepare --task /path/to/task.json --stage pool
-    python script/task_pipeline.py check --task /path/to/task.json --mode ikv
-    python script/task_pipeline.py train --task /path/to/task.json --mode ikv --gpus 8 --dry-run
+    python scripts/task_pipeline.py prepare --task /path/to/task.json --stage convert
+    python scripts/task_pipeline.py prepare --task /path/to/task.json --stage rgb --device cuda
+    python scripts/task_pipeline.py prepare --task /path/to/task.json --stage tactile --device cuda
+    python scripts/task_pipeline.py prepare --task /path/to/task.json --stage features --device cuda
+    python scripts/task_pipeline.py prepare --task /path/to/task.json --stage pool
+    python scripts/task_pipeline.py check --task /path/to/task.json --mode ikv
+    python scripts/task_pipeline.py train --task /path/to/task.json --mode ikv --gpus 8 --dry-run
 
 RGB-only tasks omit tactile preparation. Features are full-grid DINOv2 and configured
 tactile/contact metadata under ikv_index; motion sidecars are not required.

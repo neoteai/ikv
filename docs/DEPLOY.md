@@ -11,7 +11,7 @@ directory (`wan22_pretrained_model_name_or_path`). Your training checkpoint only
 contains `transformer/`, so combine it with the base model's other components:
 
 ```bash
-python script/make_serve_bundle.py --checkpoint /path/to/checkpoint_step_2000 \
+python scripts/make_serve_bundle.py --checkpoint /path/to/checkpoint_step_2000 \
     --base /path/to/base-model --bundle /path/to/serve-bundle
 ```
 
@@ -40,7 +40,7 @@ DINO, explicitly set `kv_cache_policy='fifo'`.
 ### Serving a multi-task checkpoint
 
 A multi-task pool trains every task with its **own** normalization stats (the
-`<norm>_per_robot.json` table from `script/build_task_pool.py`) — there is no
+`<norm>_per_robot.json` table from `scripts/build_task_pool.py`) — there is no
 single serve norm, and de-normalizing with the pool-level file (a training-only
 fallback envelope) scales actions wrongly. For these checkpoints — including
 the released `NeoteAI/n0-twam-univtac-{absee,delta}` and
@@ -98,7 +98,7 @@ launch with `torchrun --nproc_per_node=N` and `WORLD_SIZE=N`.
 ## 4. Query it from a client
 
 A runnable version of this section ships at
-[`example_client/simple_client.py`](../example_client/simple_client.py) — it sends the bundled
+[`examples/clients/simple_client.py`](../examples/clients/simple_client.py) — it sends the bundled
 example frames with synthetic tactile/state and prints the returned action
 chunks (`--pretrain` targets a `twam_server` instance, default targets
 `posttrain_server`).
@@ -133,7 +133,7 @@ using the training norm stats: with `server_action_output_format = "absolute"`
 target. Orientation is encoded as rot6d (the first two rotation-matrix columns),
 so if your robot API takes quaternions, apply the standard rot6d→quaternion
 mapping on the client — `rot6d10_to_pose` in
-[`example_client/closed_loop_client.py`](../example_client/closed_loop_client.py) does this.
+[`examples/clients/closed_loop_client.py`](../examples/clients/closed_loop_client.py) does this.
 IK and execution are client-side by design.
 
 ## 5. Close the loop
@@ -144,12 +144,12 @@ future it *imagined*. After executing a chunk you must send back what was
 actually observed, so its KV cache is re-grounded on reality. Skip that and the
 policy silently degrades — nothing raises, the numbers just get worse.
 
-[`example_client/closed_loop_client.py`](../example_client/closed_loop_client.py) implements
+[`examples/clients/closed_loop_client.py`](../examples/clients/closed_loop_client.py) implements
 that loop without a simulator, for driving your own robot. Like
 `simple_client.py` it needs only numpy + websockets + msgpack — no torch:
 
 ```python
-from example_client.closed_loop_client import TwamClient
+from examples.clients.closed_loop_client import TwamClient
 
 client = TwamClient("127.0.0.1", 29601, prompt="pick up the object", num_arms=1)
 client.reset(seed=100)
@@ -175,7 +175,7 @@ re-grounding raises: treat that episode as invalid rather than continuing.
 Run it standalone against a live server for a closed-loop smoke test:
 
 ```bash
-python example_client/closed_loop_client.py --port 29601 --chunks 2
+python examples/clients/closed_loop_client.py --port 29601 --chunks 2
 ```
 
 Knobs worth knowing: `num_arms` (1 or 2 — selects default keys and how each

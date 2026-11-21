@@ -10,7 +10,7 @@ import pytest
 import torch
 
 
-SCRIPT_PATH = Path(__file__).parents[1] / "script" / "encode_lerobot_n0_latents.py"
+SCRIPT_PATH = Path(__file__).parents[1] / "scripts" / "encode_lerobot_n0_latents.py"
 SPEC = importlib.util.spec_from_file_location(
     "encode_lerobot_n0_latents_temporal_test", SCRIPT_PATH
 )

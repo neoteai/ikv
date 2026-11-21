@@ -1027,7 +1027,7 @@ class WanTransformer3DModel(ModelMixin, ConfigMixin):
 
         Input:
           tactile_latent: (B, S_sensors, C=48, F_lat, H_lat, W_lat) — VAE-encoded
-                          residual latent from script/encode_tactile_latent.py
+                          residual latent from scripts/encode_tactile_latent.py
           sensor_ids:     (B, S_sensors) or (S_sensors,) — sensor_id index for each
                           sensor slot.
 

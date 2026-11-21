@@ -5,7 +5,7 @@ The transformer link points INTO the checkpoint dir so the server finds the
 train_meta.json consistency snapshot.
 
 Usage:
-  python script/make_serve_bundle.py --checkpoint .../checkpoint_step_2000 \
+  python scripts/make_serve_bundle.py --checkpoint .../checkpoint_step_2000 \
       --base /path/to/base-model --bundle /path/to/serve-bundle
 """
 import argparse

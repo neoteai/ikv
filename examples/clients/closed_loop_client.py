@@ -21,7 +21,7 @@ Per episode::
 :meth:`TwamClient.run_chunk` performs one bracketed iteration, calling back into
 your code to execute an action and to read an observation::
 
-    from example_client.closed_loop_client import TwamClient
+    from examples.clients.closed_loop_client import TwamClient
 
     client = TwamClient("127.0.0.1", 29601, prompt="Lift the can", num_arms=1)
     client.reset(seed=100)
@@ -42,7 +42,7 @@ declares. ``robot.move_to(poses, ctx)`` executes one action slot and returns
 
 Run it standalone for a closed-loop smoke test against a live server::
 
-    python example_client/closed_loop_client.py --port 29601 --chunks 2
+    python examples/clients/closed_loop_client.py --port 29601 --chunks 2
 
 Alignment requirements (silent-failure territory — verify before trusting any
 number):
@@ -91,7 +91,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
-REPO = Path(__file__).resolve().parent.parent
+REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 sys.path.append(str(REPO / 'n0_twam' / 'utils'))
 from Simple_Remote_Infer.deploy.websocket_client_policy import WebsocketClientPolicy
@@ -463,7 +463,7 @@ class TwamClient:
 def _load_example_frames(cam_names, size=256):
     """Bundled example frames; zeros for anything missing."""
     from PIL import Image
-    img_dir = REPO / 'example_client' / 'twam'
+    img_dir = REPO / 'examples/clients' / 'twam'
     frames = {}
     for name in cam_names:
         p = img_dir / f'{IMAGE_KEY_PREFIX}{name}.png'

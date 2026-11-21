@@ -8,7 +8,7 @@ default) or "delta" (delta EE); each mode has its own norm file and they must ne
 overwrite each other. All tactile-emptying drop probs stay 0 (the MoT tactile
 expert cannot take an empty token sequence).
 
-Pool layout (script/build_task_pool.py):
+Pool layout (scripts/build_task_pool.py):
   <POOL>/{train,val}/<repo>  +  norm_stat_absee.json / norm_stat.json
 
 Edit the EDIT-ME block, then `NGPU=8 bash run_posttrain.sh`.

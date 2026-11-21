@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import sys
 import numpy as np
 import pytest
-spec=importlib.util.spec_from_file_location("tactile_sampling_impl",Path(__file__).parents[1]/"script/encode_tactile_latent.py")
+spec=importlib.util.spec_from_file_location("tactile_sampling_impl",Path(__file__).parents[1]/"scripts/encode_tactile_latent.py")
 m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=m;spec.loader.exec_module(m)
 
 def test_tactile_uses_exact_source_stride_and_retains_last_causal_anchor(monkeypatch):

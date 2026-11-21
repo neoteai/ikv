@@ -287,7 +287,7 @@ class LatentLeRobotDataset(LeRobotDataset):
                         f"{directory}, and the episode glob matches "
                         f"{len(candidates)} files — cannot pick one safely. "
                         "Re-encode tactile latents per segment "
-                        "(script/encode_tactile_latent.py) so names match the "
+                        "(scripts/encode_tactile_latent.py) so names match the "
                         "video latents."
                     )
                 return None
@@ -576,7 +576,7 @@ class LatentLeRobotDataset(LeRobotDataset):
     ) -> dict | None:
         """Load pre-computed GlobalTactile + LocalTactile latents for an episode.
 
-        Expects files produced by script/encode_tactile_latent.py at:
+        Expects files produced by scripts/encode_tactile_latent.py at:
             <dataset_root>/latents_tactile/{global,local}/chunk-XXX/<tactile_key>/episode_*_*.pth
 
         Returns dict {

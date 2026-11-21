@@ -96,7 +96,7 @@ def prepare(task, stage, device, dry_run):
     model = runtime.get("model_path", runtime["base_checkpoint"])
     rgb = [
         sys.executable,
-        "script/encode_lerobot_n0_latents.py",
+        "scripts/encode_lerobot_n0_latents.py",
         "--dataset-root",
         root,
         "--model-path",
@@ -117,7 +117,7 @@ def prepare(task, stage, device, dry_run):
     rgb += ["--resize-mode", task.get("preprocessing", {}).get("rgb_resize_mode", "area")]
     tactile = [
         sys.executable,
-        "script/encode_tactile_latent.py",
+        "scripts/encode_tactile_latent.py",
         "--dataset-root",
         root,
         "--model-path",
@@ -139,7 +139,7 @@ def prepare(task, stage, device, dry_run):
     ]
     pool = [
         sys.executable,
-        "script/build_task_pool.py",
+        "scripts/build_task_pool.py",
         "--data",
         root,
         "--pool",
