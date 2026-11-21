@@ -74,7 +74,11 @@ def apply_scorer_support(plan, memory, spec):
         if action_room:
             support[target+1, action_history[-action_room:]] = True
         memory["config"]["scorer_selected_indices"] = selected.nonzero().flatten().detach().cpu().tolist()
-        return dict(clean=support, noisy=support)
+        noisy = support.clone()
+        # The action denoiser reads the preceding prediction pass in the
+        # temporary video/tactile cache, before real observations are grounded.
+        noisy[target + 1, (seq == 0) & ~clean & (phase == target)] = True
+        return dict(clean=support, noisy=noisy)
     result = dict(plan, noisy=plan["noisy"].clone())
     result["noisy"][target:] = selected
     memory["config"]["scorer_selected_indices"] = selected.nonzero().flatten().detach().cpu().tolist()

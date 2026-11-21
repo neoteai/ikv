@@ -458,12 +458,12 @@ def run_ikv_masked_training(mot, hidden, text, timestep, temb, rope, memory):
     def mask_mod(b, h, q_idx, kv_idx):
         same_sample = valid[q_idx] & valid[kv_idx] & (seq[q_idx] == seq[kv_idx])
         same_phase = (phase[q_idx] == phase[kv_idx]) & (clean[q_idx] == clean[kv_idx])
-        past_clean = (phase[kv_idx] < phase[q_idx]) & clean[kv_idx]
+        past = phase[kv_idx] < phase[q_idx]
         phase_row = phase[q_idx].clamp_min(0)
         retained = torch.where(clean[q_idx],
                                support_clean[phase_row, kv_idx],
                                support_noisy[phase_row, kv_idx])
-        return same_sample & (same_phase | (past_clean & retained))
+        return same_sample & (same_phase | (past & retained))
 
     length = len(seq)
     compact_groups = plan.get("groups")

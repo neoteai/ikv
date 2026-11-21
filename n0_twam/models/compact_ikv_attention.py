@@ -20,13 +20,13 @@ def build_compact_ikv_groups(layout, support):
     covered = []
     for stage in torch.unique(phase[valid], sorted=True).tolist():
         same = valid & (phase == stage)
-        earlier_clean = valid & clean & (phase < stage)
+        earlier = valid & (phase < stage)
         for branch in (True, False):
             query = (same & (clean == branch)).nonzero().flatten()
             if not query.numel():
                 continue
             retained = support["clean" if branch else "noisy"][int(stage)]
-            history = (earlier_clean & retained).nonzero().flatten()
+            history = (earlier & retained).nonzero().flatten()
             keys = torch.cat((history, query)).sort().values
             groups.append((query, keys))
             covered.append(query)
