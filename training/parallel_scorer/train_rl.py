@@ -220,7 +220,8 @@ def main():
                     value,detail,selected=reward.evaluate(prepared,v,budgets,t if len(t) else None)
                     rewards.append(value);fm.append(detail)
                 pending.append((r,packet,index,modes,paths,old,ref,rewards))
-                audits.append(dict(budgets=budgets,noise_seed=noise_seed,time_index=time_index,fm=fm,
+                has_choice = any(0 < quota < int((modes == m).sum()) for m, quota in enumerate(quotas))
+                audits.append(dict(has_choice=has_choice,budgets=budgets,noise_seed=noise_seed,time_index=time_index,fm=fm,
                     unique_sets=len({tuple(sorted(torch.cat(p).tolist())) for p in paths})))
             all_rewards=[item[-1] for item in pending]
             if world>1:
@@ -258,7 +259,9 @@ def main():
                 all_audits=[entry for part in collected for entry in part]
             norm=torch.nn.utils.clip_grad_norm_(model.parameters(),1.)
             if not torch.isfinite(norm):raise FloatingPointError("Nonfinite RL gradient")
-            optimizer.step();updates+=1
+            if any(entry["has_choice"] for entry in all_audits):
+                optimizer.step()
+            updates+=1
             if world>1 and updates==1:
                 digest=hashlib.sha256()
                 for parameter in model.parameters():digest.update(parameter.detach().cpu().contiguous().numpy().tobytes())
