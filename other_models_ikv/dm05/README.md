@@ -34,7 +34,12 @@ with world-time metadata for the first stage. Continue from its executor
 checkpoint with `scorer_history` for the second stage, using the frozen scorer,
 the query packet and the map from native slots to scorer cells. Both stages
 use the upstream optimizer and flow-matching loss.
-Supply the mask on each example before TrainingCollator padding.
+Use one episode per device microbatch. Supply historical camera images in
+chronological order, with the same camera layout as the current observation.
+The mask addresses native image tokens in frame, camera, row and column order.
+Reserve enough history slots in the prefix for the selected patches. Training
+recomputes each selected observation through the native prefix encoder and
+gathers its per-layer keys and values into those slots before the action loss.
 
 To use prepared training samples, set the following fields in the native
 `DM05Exp` configuration:

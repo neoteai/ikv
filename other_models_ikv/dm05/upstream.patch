@@ -316,12 +316,12 @@ index 0000000..db82a9f
 +            raise ValueError("A task instruction is required for learned selection")
 +        self.scorer.register_frame(frame_id, timestamp, dict(zip(sensor_ids, images)), resident=self.archive.candidates)
 +        candidates = []
-+        for sensor in sensor_ids:
++        for view, sensor in enumerate(sensor_ids):
 +            for row in range(side):
 +                for col in range(side):
 +                    box = (row/side, col/side, (row+1)/side, (col+1)/side)
 +                    region = Region(frame_id, sensor, box)
-+                    uid = f"{frame_id}:c{sensor}:{row}:{col}"
++                    uid = f"{frame_id}:v{view:04d}:r{row:04d}:c{col:04d}"
 +                    candidates.append(Candidate(uid, timestamp, (region,), "dm05-current"))
 +        return dict(memory=self, query_time=timestamp, task=task, candidates=candidates)
 +

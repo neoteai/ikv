@@ -1,23 +1,13 @@
-diff --git a/opendm/data/collator.py b/opendm/data/collator.py
-index 974de92..e29fc37 100644
 --- a/opendm/data/collator.py
 +++ b/opendm/data/collator.py
-@@ -78,6 +78,18 @@ class TrainingCollator:
+@@ -78,6 +78,10 @@
              padded_attention_mask.append(attention_mask)
              padded_token_type_ids.append(token_type_ids)
- 
-+        for row, instance in enumerate(instances):
-+            keep = instance.get("ikv_history_keep")
-+            if keep is None:
-+                continue
-+            from opendm.model.dm05.dm05_utils import HISTORY_PAD_TOKEN_ID
-+            slots = instance["history_mask"].flatten().nonzero().flatten()
-+            keep = torch.as_tensor(keep, device=slots.device)
-+            if keep.dtype != torch.bool or keep.numel() != slots.numel() or (slots >= max_len).any():
-+                raise ValueError("Expected an untruncated native history plan")
-+            ids = padded_input_ids[row].clone()
-+            ids[0, slots[~keep.flatten()]] = HISTORY_PAD_TOKEN_ID
-+            padded_input_ids[row] = ids
+
++        if any("ikv_history_keep" in instance for instance in instances):
++            if len(instances) != 1:
++                raise ValueError("Native IKV replay requires one episode per microbatch")
++            batch["ikv_history_keep"] = instances[0]["ikv_history_keep"]
          batch["input_ids"] = torch.cat(padded_input_ids, dim=0)
          batch["attention_mask"] = torch.cat(padded_attention_mask, dim=0)
          batch["token_type_ids"] = torch.cat(padded_token_type_ids, dim=0)
@@ -56,3 +46,159 @@ diff --git a/opendm/exp/dm05_exp.py b/opendm/exp/dm05_exp.py
          dataset_info = self._dataset_info()
          image_keys = dataset_info["image_keys"]
          image_prompts = dataset_info["image_prompts"]
+--- a/opendm/model/dm05/dm05_arch.py
++++ b/opendm/model/dm05/dm05_arch.py
+@@ -837,6 +837,7 @@
+         history_rgb_values: torch.Tensor | None = None,
+         current_rgb_values: torch.Tensor | None = None,
+         history_mask: torch.BoolTensor | None = None,
++        ikv_history_keep: torch.BoolTensor | None = None,
+         **kwargs,
+     ) -> Gemma3CausalLMOutputWithPast:
+         """Run the training forward pass and compute flow-matching loss."""
+@@ -844,16 +845,23 @@
+         if self.precision_policy == FP32_MIXED_PRECISION_POLICY:
+             action = action.to(dtype=MODEL_DTYPE)
+
+-        # Step 1: prefix forward — history via unused0 scatter, current views via VLM.
+-        kv_cache, prefix_hidden_states = self._compute_prefix_cache(
+-            input_ids=input_ids,
+-            attention_mask=attention_mask,
+-            pixel_values=pixel_values,
+-            token_type_ids=token_type_ids,
+-            history_pixel_values=history_pixel_values,
+-            history_mask=history_mask,
+-            cache_cls=VLADynamicCache,
+-        )
++        keep = ikv_history_keep
++        if keep is not None:
++            from .training_memory import replay_prefix
++            input_ids, kv_cache, prefix_hidden_states = replay_prefix(
++                self, input_ids, attention_mask, token_type_ids, pixel_values,
++                history_pixel_values, history_mask, keep)
++        else:
++            # Step 1: prefix forward — history via unused0 scatter, current views via VLM.
++            kv_cache, prefix_hidden_states = self._compute_prefix_cache(
++                input_ids=input_ids,
++                attention_mask=attention_mask,
++                pixel_values=pixel_values,
++                token_type_ids=token_type_ids,
++                history_pixel_values=history_pixel_values,
++                history_mask=history_mask,
++                cache_cls=VLADynamicCache,
++            )
+         prefix_len = prefix_hidden_states.shape[1]
+
+         # Step 2: run suffix forward for flow matching.
+--- /dev/null
++++ b/opendm/model/dm05/training_memory.py
+@@ -0,0 +1,53 @@
++"""Differentiable native prefix replay for DM0.5 executor training."""
++import torch
++
++from .dm05_utils import HISTORY_PAD_TOKEN_ID, VLADynamicCache, mask_history_pad_tokens_in_attention
++from .paper_memory import _rope
++
++
++def replay_prefix(model, ids, mask, types, pixels, history, history_mask, keep):
++    if ids.shape[0] != 1 or keep.dtype != torch.bool:
++        raise ValueError("Expected one native boolean patch plan")
++    keep = keep.flatten()
++    blank = ids.masked_fill(history_mask, HISTORY_PAD_TOKEN_ID) if history_mask is not None else ids
++    current = torch.where(blank[0] == model.config.vlm_config.image_token_index)[0]
++    slots = torch.where(blank[0] == HISTORY_PAD_TOKEN_ID)[0]
++    if not len(current) or int(keep.sum()) > len(slots):
++        raise ValueError("Selected history exceeds native prefix slots")
++    def encode(images):
++        return model._compute_prefix_cache(input_ids=blank, attention_mask=mask, pixel_values=images,
++                    token_type_ids=types, cache_cls=VLADynamicCache, full_cache=True)
++    cache, hidden = encode(pixels)
++    if keep.numel() == 0:
++        return blank, cache, hidden
++    if history is None or len(history) % len(pixels) or keep.numel() != len(history)//len(pixels)*len(current):
++        raise ValueError("Plan must address native image tokens of each historical observation")
++    dest = slots[-int(keep.sum()):] if keep.any() else slots[:0]
++    output = blank.clone()
++    output[:, dest] = 6
++    def positions(tokens):
++        return (mask_history_pad_tokens_in_attention(tokens, mask).cumsum(-1)-1).clamp_min(0)
++    old, new = positions(blank), positions(output)
++    language = model.model.vlm.model.language_model
++    keys = [[] for _ in cache.layers]
++    values = [[] for _ in cache.layers]
++    for images, chosen in zip(history.split(len(pixels)), keep.split(len(current)), strict=True):
++        if not chosen.any():
++            continue
++        past, _ = encode(images)
++        selected = current[chosen]
++        for index, layer in enumerate(past.layers):
++            kind = language.config.layer_types[index]
++            keys[index].append(_rope(layer.keys, language.rotary_emb, old, kind, inverse=True).index_select(-2, selected))
++            values[index].append(layer.values.index_select(-2, selected))
++    if len(dest):
++        changed = old != new
++        changed[:, dest] = True
++        for index, layer in enumerate(cache.layers):
++            kind = language.config.layer_types[index]
++            raw = _rope(layer.keys, language.rotary_emb, old, kind, inverse=True)
++            raw = raw.index_copy(-2, dest, torch.cat(keys[index], dim=-2))
++            rebased = _rope(raw, language.rotary_emb, new, kind).to(layer.keys)
++            layer.keys = torch.where(changed[:, None, :, None], rebased, layer.keys)
++            layer.values = layer.values.index_copy(-2, dest, torch.cat(values[index], dim=-2))
++    return output, cache, hidden
+--- /dev/null
++++ b/tests/test_dm05_training_memory.py
+@@ -0,0 +1,53 @@
++import torch
++from transformers import DynamicCache
++from test_dm05_observation_memory import (
++    Candidate, Region, DM05Config, DM05ForConditionalGeneration, DM05ObservationMemory,
++    Gemma3Config, Gemma3TextConfig, SiglipVisionConfig,
++)
++from opendm.model.dm05.paper_memory import splice_observations
++from opendm.model.dm05.training_memory import replay_prefix
++
++
++def test_sparse_prefix_kv_matches_online_and_backpropagates():
++    torch.manual_seed(29)
++    text = Gemma3TextConfig(vocab_size=128, hidden_size=32, intermediate_size=64,
++        num_hidden_layers=2, num_attention_heads=4, num_key_value_heads=2,
++        head_dim=8, sliding_window=64, layer_types=["sliding_attention","full_attention"])
++    vision = SiglipVisionConfig(hidden_size=32, intermediate_size=64, num_hidden_layers=1,
++        num_attention_heads=4, image_size=16, patch_size=4)
++    config = Gemma3Config(text_config=text.to_dict(), vision_config=vision.to_dict(),
++                          mm_tokens_per_image=16, image_token_index=127)
++    model = DM05ForConditionalGeneration(DM05Config(vlm_config=config, action_config=text,
++                                                   action_dim=4, chunk_size=2)).eval()
++    class Scorer:
++        def score(self, patches, task, time):
++            return {p.uid: (int(p.uid)*7 + int(time)*5) % 31 for p in patches}
++    scorer = Scorer()
++    memory = DM05ObservationMemory(2, 20, scorer)
++    ids = torch.tensor([[2]+[7]*4+[127]*16+[3]])
++    mask, types = torch.ones_like(ids), (ids==127).long()
++    history = []
++    for step in range(5):
++        image = torch.randn(1,3,16,16, requires_grad=True)
++        patches = [Candidate(f"{step*16+i:06d}", step, (Region(str(step),0),)) for i in range(16)]
++        with torch.no_grad():
++            reference, _ = model._compute_prefix_cache(input_ids=ids, attention_mask=mask,
++                token_type_ids=types, pixel_values=image, cache_cls=DynamicCache, full_cache=True)
++            out, tx = splice_observations(model, reference, ids, mask,
++                dict(memory=memory, query_time=step, task="sort", candidates=patches))
++            keep = torch.zeros(16*step,dtype=torch.bool)
++            for uid in tx.selected_ids:
++                if int(uid)<16*step:
++                    keep[int(uid)] = True
++            tx.commit()
++        trained, cache, _ = replay_prefix(model,ids,mask,types,image,
++            torch.cat(history) if history else None,None,keep)
++        torch.testing.assert_close(trained,out)
++        for rebuilt, actual in zip(cache.layers,reference.layers,strict=True):
++            torch.testing.assert_close(rebuilt.keys,actual.keys,rtol=1e-5,atol=1e-6)
++            torch.testing.assert_close(rebuilt.values,actual.values,rtol=1e-5,atol=1e-6)
++        if step:
++            grad = torch.autograd.grad(cache.layers[-1].values[:, :, 1:5].sum(),
++                                       model.model.vlm.model.language_model.layers[-1].self_attn.v_proj.weight)
++            assert any(g is not None and g.abs().sum()>0 for g in grad)
++        history.append(image)
