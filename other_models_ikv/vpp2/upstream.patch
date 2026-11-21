@@ -11,7 +11,7 @@
 --- /dev/null
 +++ b/configs/robodojo/formula_example.yaml
 @@ -0,0 +1,9 @@
-+# Formula backend; choose window_refresh or incremental_reuse.
++# Formula backend; incremental archive.
 +history_mode: incremental_reuse
 +ikv:
 +  backend: formula
@@ -24,7 +24,7 @@
 +++ b/configs/robodojo/ikv_example.yaml
 @@ -0,0 +1,10 @@
 +# Merge into RoboDojoVPP2Policy / get_model arguments.
-+# Switch between off, window_refresh, incremental_reuse only after reset.
++# Switch between off and incremental_reuse only after reset.
 +history_mode: incremental_reuse
 +ikv:
 +  source_root: ${oc.env:IKV_SCORER_SOURCE_ROOT}
@@ -49,8 +49,8 @@
 +At 240 × 416 resolution the three condition slots hold 1,170 KV entries per
 +layer. The two future slots contribute another 780.
 +
-+Use `window_refresh` to encode the native nine-frame window at each replan, or
-+`off` for native inference. Reset each environment at episode boundaries and
++After execution the scorer ranks resident and new patches together. Each layer retains
++only the highest-ranked patches up to the condition budget. Use `off` for native inference. Reset each environment at episode boundaries and
 +before changing the history mode. For heuristic selection, use
 +`configs/robodojo/formula_example.yaml` with the frozen DINOv2 encoder.
 +
@@ -58,7 +58,7 @@
 +Use the official RoboDojo harness for task evaluation.
 --- /dev/null
 +++ b/src/vpp2/ikv.py
-@@ -0,0 +1,297 @@
+@@ -0,0 +1,263 @@
 +"""VPP2 inference-only IKV adapters.
 +
 +Raw model keys are archived before RoPE. The scorer selects token candidates;
@@ -73,7 +73,7 @@
 +import numpy as np
 +import torch
 +
-+HISTORY_MODES = ("off", "window_refresh", "incremental_reuse")
++HISTORY_MODES = ("off", "incremental_reuse")
 +
 +
 +def validate_history_mode(value):
@@ -169,17 +169,11 @@
 +        self.frames[step] = captured
 +        if self.anchor is None:
 +            self.anchor = (step, captured)
-+        limit = 177 if self.mode == "window_refresh" else 1
-+        while len(self.frames) > limit:
++        while len(self.frames) > 1:
 +            self.frames.popitem(last=False)
 +
 +    def request(self, *, task, step, selected_steps=None, anchor_image=None):
-+        if self.mode == "window_refresh":
-+            if selected_steps is None or len(selected_steps) != 9:
-+                raise ValueError("window_refresh needs the native nine-frame source metadata")
-+            source_groups = [[selected_steps[0]], selected_steps[1:5], selected_steps[5:9]]
-+        else:
-+            source_groups = [[int(step)]]
++        source_groups = [[int(step)]]
 +        for source_step in sorted({int(s) for group in source_groups for s in group}):
 +            images = self.frames.get(source_step)
 +            if images is None and self.anchor is not None and self.anchor[0] == source_step:
@@ -249,10 +243,6 @@
 +        return cached.to(device=model.device, dtype=model.torch_dtype)
 +
 +    def condition_latents(self, encoded):
-+        if self.mode != "incremental_reuse":
-+            if encoded.shape[2] != 3:
-+                raise ValueError("window_refresh expects the native three condition latents")
-+            return encoded
 +        if encoded.shape[2] != 1:
 +            raise ValueError("incremental_reuse must encode exactly the current RGB frame")
 +        # Current belongs to native slot 2; slots 0/1 are never transformer queries.
@@ -275,8 +265,8 @@
 +        self.fresh_count = len(self.source_groups) * self.tokens_per_frame
 +        self.target_freqs = video_pre["freqs"][:self.budget]
 +        candidates = []
-+        for group_index, group in enumerate(self.source_groups):
-+            source_slot = group_index if self.mode == "window_refresh" else 2
++        for group in self.source_groups:
++            source_slot = 2
 +            frame_ids = [self.runtime.frame_id(s) for s in group]
 +            group_key = ",".join(str(int(s)) for s in group)
 +            for row in range(height):
@@ -292,36 +282,20 @@
 +                                               "mapping": "nominal_vae_time_group"},
 +                                              sort_keys=True)))
 +        self.fresh_ids = tuple(candidate.uid for candidate in candidates)
-+        # The final observed latent is current. Reserve its native slots
-+        # before comparing historical candidates from the full archive.
-+        current_ids = self.fresh_ids[-self.tokens_per_frame:]
-+        current = set(current_ids)
-+        eligible = {c.uid: c for c in self.runtime.bank.candidates}
-+        eligible.update((c.uid, c) for c in candidates)
-+        history = [c for c in eligible.values() if c.uid not in current]
-+        quota = self.budget - len(current_ids)
-+        if len(history) > quota:
-+            scores = self.runtime.scorer.score(history, self.task, query_time=self.step / 25.0)
-+            history.sort(key=lambda c: (-scores[c.uid], c.time, c.uid))
-+        selected = [c.uid for c in history[:quota]] + list(current_ids)
-+        self.tx = self.runtime.bank.begin(candidates, self.budget, selected_ids=selected)
-+        self.padding_left = (self.budget - len(self.tx.selected_ids)
-+                             if self.mode == "incremental_reuse" else 0)
-+        self.model_valid_mask = (torch.arange(self.budget) >= self.padding_left
-+                                 if self.mode == "incremental_reuse"
-+                                 else self.tx.valid_mask.clone())
++        self.tx = self.runtime.bank.begin_step(
++            candidates, self.budget,
++            lambda patches: self.runtime.scorer.score(patches, self.task, query_time=self.step / 25.0))
++        self.padding_left = self.budget - len(self.tx.selected_ids)
++        self.model_valid_mask = torch.arange(self.budget) >= self.padding_left
 +        valid = self.model_valid_mask.to(device=attention_mask.device)
 +        action_mask = attention_mask.clone()
 +        action_mask[:, :self.budget] &= valid[None, :]
 +        prepared = dict(video_pre)
-+        if self.mode == "incremental_reuse":
-+            start = 2 * self.tokens_per_frame
-+            prepared["tokens"] = video_pre["tokens"][:, start:]
-+            prepared["freqs"] = video_pre["freqs"][start:]
-+            prepared["context_mask"] = video_pre["context_mask"][:, start:]
-+            video_mask = action_mask[start:self.cache_count, :self.cache_count]
-+        else:
-+            video_mask = attention_mask[:self.cache_count, :self.cache_count]
++        start = 2 * self.tokens_per_frame
++        prepared["tokens"] = video_pre["tokens"][:, start:]
++        prepared["freqs"] = video_pre["freqs"][start:]
++        prepared["context_mask"] = video_pre["context_mask"][:, start:]
++        video_mask = action_mask[start:self.cache_count, :self.cache_count]
 +        self.query_count = prepared["tokens"].shape[1]
 +        self.prepared = True
 +        return prepared, video_mask, action_mask
@@ -342,20 +316,12 @@
 +                                    selected_k[:, :count]), dim=1)
 +            selected_v = torch.cat((torch.zeros_like(selected_v[:, :self.padding_left]),
 +                                    selected_v[:, :count]), dim=1)
-+        if self.mode == "window_refresh" and self.tx.selected_ids == self.fresh_ids:
-+            # Preserve bitwise native inference when the plan selects the entire
-+            # fresh window in place; avoid an unnecessary BF16 RoPE round trip.
-+            cache_k, cache_v = keys, values
-+        else:
-+            relocated_k = apply_rotary(selected_k, self.target_freqs, self.heads)
-+            cache_k = torch.cat((relocated_k, keys[:, self.fresh_count:]), dim=1)
-+            cache_v = torch.cat((selected_v, values[:, self.fresh_count:]), dim=1)
++        relocated_k = apply_rotary(selected_k, self.target_freqs, self.heads)
++        cache_k = torch.cat((relocated_k, keys[:, self.fresh_count:]), dim=1)
++        cache_v = torch.cat((selected_v, values[:, self.fresh_count:]), dim=1)
 +        if cache_k.shape[1] != self.cache_count:
 +            raise RuntimeError("IKV changed the native action-visible cache capacity")
-+        if self.mode == "incremental_reuse":
-+            return cache_k, cache_v, cache_k, cache_v
-+        return keys, values, cache_k, cache_v
-+
++        return cache_k, cache_v, cache_k, cache_v
 --- a/src/vpp2/models/wan21_14b/mot.py
 +++ b/src/vpp2/models/wan21_14b/mot.py
 @@ -197,6 +197,7 @@
@@ -702,7 +668,7 @@
      )
 --- /dev/null
 +++ b/tests/test_ikv.py
-@@ -0,0 +1,426 @@
+@@ -0,0 +1,400 @@
 +import unittest
 +from types import SimpleNamespace
 +
@@ -812,21 +778,6 @@
 +        mixed = tshape_regions(["a"], 7, 18, 15, 26)
 +        self.assertEqual({region.sensor for region in mixed}, {0, 1, 2})
 +
-+    def test_window_warmup_duplicate_rgb_groups_have_distinct_native_slots(self):
-+        runtime = self.runtime("window_refresh")
-+        runtime.observe(0, self.rgb)
-+        pre = make_pre()
-+        mask = joint_mask(30)
-+        native, _, _ = run_prefill(self.model, pre, mask)
-+        with runtime.request(task="move", step=0, selected_steps=[0]*9) as request:
-+            selected, _, action_mask = run_prefill(self.model, pre, mask, request)
-+            self.assertEqual(len(set(request.tx.selected_ids)), 18)
-+        self.assertEqual(len(runtime.bank.candidate_ids), 18)
-+        for baseline_layer, selected_layer in zip(native, selected):
-+            self.assertTrue(torch.equal(baseline_layer["k"], selected_layer["k"]))
-+            self.assertTrue(torch.equal(baseline_layer["v"], selected_layer["v"]))
-+        torch.testing.assert_close(mask, action_mask)
-+
 +    def test_incremental_reuses_archived_kv_and_keeps_native_future_capacity(self):
 +        runtime = self.runtime("incremental_reuse")
 +        first_raw = None
@@ -856,10 +807,10 @@
 +                                               native_current_only[0]["k"][:, 18:])
 +            self.assertEqual(runtime.last_diagnostics["query_tokens"], 18)
 +            self.assertEqual(runtime.last_diagnostics["cache_tokens"], 30)
-+        self.assertEqual(len(runtime.bank.candidate_ids), 24)
-+        self.assertEqual(runtime.scorer.calls, 1)
-+        # Frames not selected this time still have committed per-layer payloads.
-+        self.assertTrue(any("/g50/" in uid for uid in runtime.bank.candidate_ids))
++        self.assertEqual(len(runtime.bank.candidate_ids), 18)
++        self.assertEqual(runtime.scorer.calls, 7)
++        # The post-execution scorer prefers older patches.
++        self.assertFalse(any("/g75/" in uid for uid in runtime.bank.candidate_ids))
 +
 +    def test_incremental_warmup_right_aligns_current_phase_and_masks_empty_slots(self):
 +        runtime = self.runtime("incremental_reuse")
@@ -1018,20 +969,9 @@
 +                    proprio=torch.zeros(1, 16), seed=12, video_seed=42,
 +                    num_video_frames=17, num_inference_steps=10)
 +
-+    def test_real_infer_action_window_parity_and_incremental_encoder_counts(self):
++    def test_real_infer_action_incremental_encoder_counts(self):
 +        model = tiny_policy_model()
 +        kwargs = self.kwargs()
-+        condition = self.image.unsqueeze(2).repeat(1, 1, 9, 1, 1)
-+        baseline = model.infer_action(**kwargs, condition_video=condition)["action"]
-+        runtime = VPP2IKVRuntime(mode="window_refresh", scorer=FakeScorer(), expected_layers=2)
-+        runtime.observe(0, self.rgb)
-+        with runtime.request(task="move", step=0, selected_steps=[0]*9,
-+                             anchor_image=self.image) as request:
-+            window = model.infer_action(**kwargs, condition_video=condition,
-+                                        ikv_context=request)["action"]
-+        self.assertTrue(torch.equal(baseline, window))
-+        self.assertEqual(model.vae.frames_seen, [9, 9])
-+
 +        incremental = VPP2IKVRuntime(mode="incremental_reuse", scorer=FakeScorer(), expected_layers=2)
 +        model.vae.frames_seen.clear()
 +        model.clip_encoder.calls = 0
@@ -1056,7 +996,7 @@
 +    def test_get_model_exposes_switch_without_code_changes(self):
 +        from unittest.mock import patch
 +        from vpp2.policy import get_model
-+        for mode in ("off", "window_refresh", "incremental_reuse"):
++        for mode in ("off", "incremental_reuse"):
 +            with patch("vpp2.policy.RoboDojoVPP2Policy") as constructor:
 +                args = {"checkpoint_path": "policy.pt", "wan_model_dir": "wan",
 +                        "history_mode": mode,
@@ -1120,10 +1060,10 @@
 +            policy._infer_action_chunk(obs, "move")
 +        self.assertEqual(bank.candidate_ids, original_ids)
 +        with self.assertRaisesRegex(RuntimeError, "Reset every environment"):
-+            policy.set_history_mode("window_refresh")
++            policy.set_history_mode("off")
 +        policy.reset()
-+        policy.set_history_mode("window_refresh")
-+        self.assertEqual(policy.history_mode, "window_refresh")
++        policy.set_history_mode("off")
++        self.assertEqual(policy.history_mode, "off")
 +
 +
 +if __name__ == "__main__":
