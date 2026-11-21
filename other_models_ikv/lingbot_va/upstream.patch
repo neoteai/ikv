@@ -52,7 +52,7 @@
                                   'b l n c -> b n l c').chunk(2, dim=1)
 --- a/wan_va/wan_va_server.py
 +++ b/wan_va/wan_va_server.py
-@@ -372,6 +372,8 @@
+@@ -372,6 +372,10 @@
          latents_std = torch.tensor(self.vae.config.latents_std).to(mu.device)
          mu_norm = self.normalize_latents(mu, latents_mean, 1.0 / latents_std)
          video_latent = torch.cat(mu_norm.split(1, dim=0), dim=-1)
@@ -60,13 +60,15 @@
 +            self.ikv_memory.observe(images, video_latent.shape[2])
          return video_latent.to(self.device)
  
++    supports_ikv_archive = True
++
      def _reset(self, prompt=None):
-@@ -409,6 +411,12 @@
+@@ -409,6 +413,12 @@
                                              device=self.device,
                                              batch_size = 2 if self.use_cfg else 1
                                              )
 +
-+        if os.environ.get("IKV_SCORER_ENDPOINT"):
++        if getattr(self.job_config, "memory_scorer_endpoint", None) or os.environ.get("IKV_SCORER_ENDPOINT"):
 +            from other_models_ikv.lingbot_va.serving import PolicyMemory
 +            if getattr(self, "ikv_memory", None) is not None:
 +                self.ikv_memory.client.call("release")

@@ -75,3 +75,48 @@ def test_teacher_forcing_reads_same_layer_kv_as_streaming():
                 torch.testing.assert_close(k.flatten(), expected.float()+100*layer)
                 torch.testing.assert_close(v.flatten(), expected.float()+100*layer+10)
         assert len(cache.bank.candidates) <= capacity
+
+
+def test_checkpoint_bundle_uses_training_archive_and_budgets(tmp_path, monkeypatch):
+    import json
+    from training.memory.serve import prepare
+    from training.memory.sidecar import sha256, write_training_manifest
+    from other_models_ikv.lingbot_va import serving
+
+    module = tmp_path/"wan_va"
+    module.mkdir()
+    (module/"wan_va_server.py").write_text(
+        "from easydict import EasyDict\nVA_CONFIGS={'robotwin':EasyDict()}\n"
+        "class VA_Server:\n    supports_ikv_archive=True\n    def infer(self, obs): pass\n")
+    checkpoint = tmp_path/"checkpoints"/"checkpoint_step_1"
+    for name in ("vae","tokenizer","text_encoder","transformer","training_state"):
+        (checkpoint/name).mkdir(parents=True)
+    (checkpoint/"training_state/complete.json").write_text("{}")
+    cameras = ["a","b","c"]
+    config = SimpleNamespace(memory_experiment={"model":"lingbot"},obs_cam_keys=cameras,
+        norm_stat={"used_action_channel_ids":[0]},action_dim=1,action_per_frame=12,
+        memory_chunk_size=2,task_mode="scorer",save_root=tmp_path,memory_budgets=[384,48])
+    weights = tmp_path/"weights"
+    weights.write_bytes(b"test")
+    config.memory_scorer_sha256 = sha256(weights)
+    write_training_manifest(SimpleNamespace(config=config,step=1))
+    binding = tmp_path/"binding.json"
+    version = json.loads((checkpoint/"memory_manifest.json").read_text())["version"]
+    binding.write_text(json.dumps(dict(version=version, checkpoint=str(weights),
+        scorer_sha256=sha256(weights),plan_root=str(tmp_path),budgets=[384,48],encoder_image_batch=1)))
+    (tmp_path/"COMPLETE.json").write_text(json.dumps({"binding_sha256":sha256(binding)}))
+    _, _, cfg, _ = prepare(dict(checkpoint=checkpoint, bundle=tmp_path/"bundle",
+        base_model=checkpoint,source_root=tmp_path,model="lingbot",binding=binding,
+        save_root=str(tmp_path),scorer_endpoint="test-endpoint"))
+    class Client:
+        def __init__(self, endpoint, digest):
+            assert (endpoint,digest) == ("test-endpoint",sha256(weights))
+        def reset(self, prompt): pass
+    monkeypatch.setattr(serving, "ScorerClient", Client)
+    cfg.patch_size=(1,2,2)
+    cfg.attn_window=16
+    server=SimpleNamespace(job_config=cfg,height=256,width=256,env_type="none",action_per_frame=12,
+                           transformer=SimpleNamespace(blocks=[]))
+    server.transformer.blocks.append(SimpleNamespace(attn1=SimpleNamespace()))
+    memory=PolicyMemory(server,"pick")
+    assert (memory.video.budget,memory.action_budget)==(384,48)

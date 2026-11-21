@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 import sys
-from .selection import VERSION
+from .selection import ARCHIVE_VERSION as VERSION
 from .sidecar import verify_binding
 from .serving import install
 
@@ -93,13 +93,13 @@ def prepare(spec):
         cfg.memory_scorer_endpoint=spec["scorer_endpoint"]
         cfg.kv_cache_policy="global";cfg.use_ikv_training=True;cfg.ikv_train_capacity=4096
         if spec["model"]=="lingbot":
-            cfg.kv_retention=dict(version=2,video_capacity=3584,action_capacity=512,tactile_capacity=0,
-                query_weight=0.,action_query_weight=0.,tactile_query_weight=0.,visual_weight=0.,
-                time_weight=0.,contact_weight=0.,persistence_weight=0.,class_recency_weight=0.,task_weight=0.)
-        # N0's metadata cross-check also covers legacy retention fields. Keep
-        # that exact envelope; install() replaces the policy with the bound
-        # frozen scorer before any token can enter a newly reset cache.
-        install(Server,spec["model"])
+            if not getattr(Server, "supports_ikv_archive", False):
+                raise ValueError("Apply the LingBot-VA upstream patch before serving this checkpoint")
+            if manifest["budgets"] != binding["budgets"]:
+                raise ValueError("Checkpoint and scorer binding use different patch budgets")
+            cfg.memory_budgets = manifest["budgets"]
+        else:
+            install(Server)
     return module,Server,cfg,manifest
 
 

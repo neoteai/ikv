@@ -15,16 +15,19 @@ class PolicyMemory:
         self.cameras = tuple(config.obs_cam_keys)
         if len(self.cameras) != 3 or config.patch_size[0] != 1:
             raise ValueError("Expected three RGB streams and one-frame temporal patches")
-        self.client = ScorerClient(os.environ["IKV_SCORER_ENDPOINT"], os.environ["IKV_SCORER_SHA256"])
+        endpoint = getattr(config, "memory_scorer_endpoint", None) or os.environ["IKV_SCORER_ENDPOINT"]
+        checkpoint = getattr(config, "memory_scorer_sha256", None) or os.environ["IKV_SCORER_SHA256"]
+        self.client = ScorerClient(endpoint, checkpoint)
         self.client.reset(prompt)
         self.layout = VideoLayout(server.height//(16*config.patch_size[1]),
                                   server.width//(16*config.patch_size[2]),
                                   server.env_type == "robotwin_tshape")
         patches = len(self.layout.cells)
         window = (config.attn_window//2)*config.frame_chunk_size
-        self.video = ObservedVideoCache(len(server.transformer.blocks), patches, patches*window,
+        video_budget, self.action_budget = getattr(config, "memory_budgets",
+            (patches*window, window*server.action_per_frame))
+        self.video = ObservedVideoCache(len(server.transformer.blocks), patches, video_budget,
                                       lambda n, ids: self.layout.score_patches(n, ids, self.client.score_cells))
-        self.action_budget = window*server.action_per_frame
         self.actions = {}
         self.predictions = {}
         for index, block in enumerate(server.transformer.blocks):
