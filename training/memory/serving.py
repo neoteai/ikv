@@ -22,13 +22,8 @@ def validate_config(cfg):
 
 
 def frozen_policy(server,device):
-    """Select the explicit history/current protocol; legacy bindings stay exact."""
-    scorer=server.memory_scorer
-    kwargs={}
-    if getattr(server.job_config,"memory_history_context",False):
-        kwargs=dict(score_history=scorer.score_history,
-                    observed_prefix=lambda:scorer.next_frame)
-    return FrozenMemoryRetention(device,scorer.score,**kwargs)
+    scorer = server.memory_scorer
+    return FrozenMemoryRetention(device, scorer.score_cells, observed_prefix=lambda: scorer.next_frame)
 
 
 class LingbotCache:
