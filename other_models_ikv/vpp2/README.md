@@ -26,3 +26,27 @@ checkpoint with `scorer_history` for the second stage, using the frozen scorer,
 the query packet and the map from native slots to scorer cells. Both stages
 use the upstream optimizer and flow-matching loss.
 Use one example per device microbatch and gradient accumulation. Order the observed video condition oldest to newest, ending with the current frame. Both video-only and joint video/action training accept the same mask.
+
+For the native Hydra trainer, set the dataset in the training configuration:
+
+```yaml
+data:
+  train:
+    _target_: other_models_ikv.vpp2.dataset.HistoryDataset
+    manifest: /path/to/train.txt
+    stage: heuristic
+  val:
+    _target_: other_models_ikv.vpp2.dataset.HistoryDataset
+    manifest: /path/to/validation.txt
+    stage: heuristic
+```
+
+Each manifest lists one PyTorch packet path per line, relative to the manifest.
+Each packet contains an unbatched native training sample under `sample`,
+including its observed `condition_video` and normalized actions for joint
+training. For stage one, store the keyword arguments to `heuristic_history`
+under `heuristic`; weights are resampled on each read. For stage two, set
+`stage: scorer` and store the boolean tensor produced by `scorer_history`
+under `scorer_keep`. Generate it for that exact observation prefix and patch
+layout before training. The trainer collates the samples and performs its
+usual forward, backward and optimizer update.
