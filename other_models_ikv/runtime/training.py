@@ -53,7 +53,7 @@ def scorer_history(scorer, arguments, history_rows, budget):
 
     resident = replay_history(times, torch.zeros_like(times, dtype=torch.long),
                               query, [capacity], score)
-    keep[resident] = select_history(score(resident, query), budget)
+    keep[resident] = select_history(score(resident, query), budget).to(keep.device)
     return keep
 
 
