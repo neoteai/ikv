@@ -41,7 +41,6 @@ class FeatureBank:
 class RuntimeScorer:
     def __init__(self,checkpoint,device="cuda:0"):
         self.model,self.info=load_scorer(checkpoint,device);self.model.eval();self.device=device
-        if str(device).startswith("cuda"):self.model.to(torch.bfloat16)
     @torch.inference_mode()
     def logits(self,packet):
         validate_packet(packet)
