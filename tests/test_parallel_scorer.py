@@ -148,3 +148,15 @@ def test_smaller_presets_budget_and_backward(name,low,high):
     loss.backward()
     assert torch.isfinite(loss)
     assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in m.parameters())
+
+
+def test_full_modality_contributes_no_gradient_to_other_modality_decision():
+    z = torch.tensor([.3, -.2, .5, .1, -.1], requires_grad=True)
+    modes = torch.tensor([0, 0, 1, 1, 1])
+    paths = sample_modalities(z.detach(), modes, [2, 1])
+    assert paths[0].tolist() == [0, 1]
+    lp = path_logprob(z, modes, paths)
+    expected = z[2:].log_softmax(0)[paths[1][0] - 2]
+    torch.testing.assert_close(lp, expected)
+    lp.backward()
+    assert z.grad[:2].eq(0).all() and z.grad[2:].abs().sum() > 0

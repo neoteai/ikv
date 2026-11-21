@@ -30,13 +30,19 @@ def sample_modalities(logits,modalities,budgets):
         pool=torch.where(modalities==m)[0]
         k=min(int(budgets[m]),len(pool))
         if k<0:raise ValueError("Negative budget")
-        result.append(pool[sample_order(logits[pool],k)])
+        result.append(pool if k == len(pool) else pool[sample_order(logits[pool],k)])
     return result
 
 def path_logprob(logits,modalities,orders):
     value=logits.sum()*0.
     for m,order in enumerate(orders):
         pool=torch.where(modalities==m)[0]
+        if len(order) == len(pool):
+            # The complete pool is a single deterministic action. Its order
+            # has no effect on the executor and contributes no policy gradient.
+            if not torch.equal(order.sort().values, pool):
+                raise ValueError("Full selection must contain each modality slot once")
+            continue
         inverse=torch.full((len(logits),),-1,dtype=torch.long,device=logits.device)
         inverse[pool]=torch.arange(len(pool),device=logits.device)
         if len(order) and (inverse[order]<0).any():raise ValueError("Path modality mismatch")
