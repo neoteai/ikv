@@ -16,8 +16,7 @@ def select_history(scores, budget):
 
 
 def heuristic_history(budget, **metadata):
-    scores = heuristic_scores(**metadata, weights=sample_training_weights())
-    return select_history(scores, budget)
+    return heuristic_plan(budget, **metadata, return_plan=False)
 
 
 @torch.no_grad()
@@ -76,10 +75,13 @@ def _history_selection(times, query, capacity, budget, score, return_plan):
     return plan
 
 
-def heuristic_plan(budget, times, decision_time, **metadata):
+def heuristic_plan(budget, times, decision_time, *, return_plan=True, **metadata):
     times = torch.as_tensor(times)
+    if not 0 <= budget <= len(times):
+        raise ValueError("Invalid historical patch budget")
     if not len(times):
-        return torch.zeros(1, 0, dtype=torch.bool)
+        shape = (1, 0) if return_plan else (0,)
+        return torch.zeros(shape, dtype=torch.bool, device=times.device)
     counts = times.unique(return_counts=True)[1]
     if not counts.eq(counts[0]).all() or not times.eq(times.sort().values).all() or (times >= decision_time).any():
         raise ValueError("Expected chronological history with a fixed grid per observation")
@@ -88,7 +90,7 @@ def heuristic_plan(budget, times, decision_time, **metadata):
     def score(ids, time):
         return heuristic_scores(times[ids], time, weights=weights,
                                 **{k: v[ids] for k, v in fields.items()})
-    return _history_selection(times, decision_time, budget + int(counts[0]), budget, score, True)
+    return _history_selection(times, decision_time, budget + int(counts[0]), budget, score, return_plan)
 
 
 def video_attention(mask, keep, tokens, condition_frames, tokens_per_frame, total_tokens):

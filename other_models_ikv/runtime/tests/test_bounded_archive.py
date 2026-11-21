@@ -138,3 +138,17 @@ def test_vpp2_reconstructs_each_sparse_read_before_the_final_query():
     assert mask[4].nonzero().flatten().tolist() == [2, 4, 5]
     assert mask[6].nonzero().flatten().tolist() == [4, 6, 7]
     assert mask[8].nonzero().flatten().tolist() == [4, 6, 7, 8, 9]
+
+
+def test_dm05_heuristic_cannot_recover_an_evicted_patch(monkeypatch):
+    from other_models_ikv.runtime import training
+
+    monkeypatch.setattr(training, "sample_training_weights", lambda **kwargs: torch.ones(3))
+    times = torch.tensor([0., 8., 16.])
+    fields = dict(times=times, decision_time=100., is_visual=torch.ones(3),
+                  contact_duration=torch.zeros(3), class_recency=torch.ones(3),
+                  task_similarity=torch.tensor([0.2, 0., 0.]))
+    # Patch zero wins a full-history ranking at t=100 but fell outside the
+    # two-slot archive at t=16. The only eligible patches now are 1 and 2.
+    assert training.heuristic_scores(**fields).argmax().item() == 0
+    assert training.heuristic_history(1, **fields).tolist() == [False, False, True]

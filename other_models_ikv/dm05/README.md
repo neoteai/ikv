@@ -30,7 +30,8 @@ git apply "$IKV_ROOT/other_models_ikv/dm05/training.patch"
 
 Prepare each training example with a boolean `ikv_history_keep` in native
 historical patch order. Use `other_models_ikv.runtime.training.heuristic_history`
-with world-time metadata for the first stage. Continue from its executor
+with chronological world-time metadata for the first stage. It replays archive
+eviction at each observation before selecting the final prefix. Continue from its executor
 checkpoint with `scorer_history` for the second stage, using the frozen scorer,
 the query packet and the map from native slots to scorer cells. Both stages
 use the upstream optimizer and flow-matching loss.
