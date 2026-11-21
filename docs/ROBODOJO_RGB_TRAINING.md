@@ -19,6 +19,6 @@ For the three-camera memory tasks, prepare RGB latents with `preprocessing.rgb_r
 
 The scorer ranks the observed prefix at each decision. The latest observed frame is retained; earlier patches remain eligible for retrieval on subsequent decisions. The adapter maps frame/camera/row/column scorer outputs to native frame/row/camera/column KV addresses. This RGB recipe uses 3,584 visual slots and 512 FIFO action slots.
 
-Use `python -m training.memory.prepare_features --help` to prepare reusable encoder features and `python -m training.memory.prepare_plans --help` to bind the scorer checkpoint, encoder revision, dataset split and native KV selections. The training entry point is `python -m training.memory.train`, launched under `torchrun`. See the [LingBot-VA training instructions](../other_models_ikv/lingbot_va/README.md#training) for the campaign inputs and launch command.
+Use `python -m training.memory.prepare_features --help` to prepare reusable encoder features and `python -m training.memory.prepare_plans --help` to bind the scorer checkpoint, encoder revision, dataset split and native KV selections. The training entry point is `python -m other_models_ikv.lingbot_va.train_cli`, launched under `torchrun`. See the [LingBot-VA training instructions](../other_models_ikv/lingbot_va/README.md#training) for the campaign inputs and launch command.
 
 Use the official RoboDojo harness for task evaluation.

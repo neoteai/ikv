@@ -12,7 +12,7 @@ import unittest
 import numpy as np
 import torch
 from torch import nn
-from ikv_runtime import ArchiveBank, Candidate, Region, ScorerBridge
+from other_models_ikv.runtime import ArchiveBank, Candidate, Region, ScorerBridge
 
 
 def candidate(uid, time=1., frame=None, sensor=0, box=(0.,0.,1.,1.)):
@@ -304,7 +304,7 @@ class ScorerReview(unittest.TestCase):
 
 class ImportReview(unittest.TestCase):
     def test_preloaded_foreign_leaf_modules_are_rejected(self):
-        from ikv_runtime.scorer import _import_source
+        from other_models_ikv.runtime.scorer import _import_source
         with tempfile.TemporaryDirectory(prefix="ikv-import-review-") as directory:
             root=Path(directory)
             package=root/"training"/"parallel_scorer"

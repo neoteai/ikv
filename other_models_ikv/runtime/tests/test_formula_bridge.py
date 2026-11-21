@@ -2,10 +2,10 @@ import math, os, unittest
 from pathlib import Path
 import numpy as np
 import torch
-from ikv_runtime import Candidate, Region
-from ikv_runtime.newformula import FormulaBridge, make_scorer
+from other_models_ikv.runtime import Candidate, Region
+from other_models_ikv.runtime.newformula import FormulaBridge, make_scorer
 
-SOURCE=os.environ.get("IKV_CORE_SOURCE",str(Path(__file__).resolve().parents[2]))
+SOURCE=os.environ.get("IKV_CORE_SOURCE",str(Path(__file__).resolve().parents[3]))
 class Encoder:
     revision="test"
     def __init__(self):self.calls=0

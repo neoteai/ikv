@@ -105,7 +105,7 @@
 +    wrists stacked vertically. Resize to 240x416 preserves these fractions.
 +    Regions describe nominal VAE frame groups, not an exact receptive field.
 +    """
-+    from ikv_runtime import Region
++    from other_models_ikv.runtime import Region
 +
 +    y0, y1 = row / height, (row + 1) / height
 +    x0, x1 = column / width, (column + 1) / width
@@ -134,7 +134,7 @@
 +
 +    def __init__(self, *, mode, scorer, expected_layers, env_id=0,
 +                 max_bytes=64 * 1024**3):
-+        from ikv_runtime import ArchiveBank
++        from other_models_ikv.runtime import ArchiveBank
 +
 +        self.mode = validate_history_mode(mode)
 +        if self.mode == "off":
@@ -261,7 +261,7 @@
 +        return result
 +
 +    def prepare(self, video_pre, attention_mask, *, heads):
-+        from ikv_runtime import Candidate
++        from other_models_ikv.runtime import Candidate
 +
 +        if self.prepared:
 +            raise RuntimeError("An IKV transaction can prefill only once")
@@ -585,11 +585,11 @@
 +                raise ValueError(f"IKV requires explicit scorer configuration: {sorted(missing)}")
 +        self._history_mode = mode
 +
-+    def _ikv_runtime(self, env_idx):
++    def _other_models_ikv.runtime(self, env_idx):
 +        env_idx = int(env_idx)
 +        if env_idx not in self._ikv_by_env:
 +            if self._ikv_scorer_template is None:
-+                from ikv_runtime import make_scorer
++                from other_models_ikv.runtime import make_scorer
 +                cfg = self._ikv_config
 +                self._ikv_scorer_template = make_scorer(cfg, world_time_hz=25)
 +            self._ikv_by_env[env_idx] = VPP2IKVRuntime(
@@ -600,7 +600,7 @@
 +
 +    def _capture_ikv_observation(self, observation, env_idx):
 +        images = observation["observation"]
-+        self._ikv_runtime(env_idx).observe(
++        self._other_models_ikv.runtime(env_idx).observe(
 +            self._history_step_by_env[int(env_idx)],
 +            {sensor: _as_uint8_hwc(images[name]["rgb"])
 +             for sensor, name in enumerate(("head_camera", "left_camera", "right_camera"))})
@@ -655,7 +655,7 @@
 +        if self.history_mode != "off":
 +            anchor = self._history_anchor_by_env[env_idx]
 +            anchor_image = _uint8_to_normalized([anchor]).squeeze(1).unsqueeze(0)
-+            request = self._ikv_runtime(env_idx).request(
++            request = self._other_models_ikv.runtime(env_idx).request(
 +                task=instruction, step=self._history_step_by_env[env_idx],
 +                selected_steps=None if history_metadata is None else history_metadata["selected_steps"],
 +                anchor_image=anchor_image)

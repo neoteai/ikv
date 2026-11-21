@@ -18,7 +18,7 @@ import torch
 import torch.distributed as dist
 from torch.utils.data import DataLoader, DistributedSampler
 from easydict import EasyDict
-from .sidecar import verify_binding, sha256
+from training.memory.sidecar import verify_binding, sha256
 
 def configure_memory(cfg, spec):
     cfg.memory_plan_root = None
@@ -51,7 +51,7 @@ def configure_memory(cfg, spec):
     cfg.task_mode = spec['mode']
     cfg.memory_experiment = copy.deepcopy(spec)
     selections = {str(p): sha256(p) for p in sorted(Path(cfg.dataset_path).glob('*/episode_selection.json'))}
-    from .selection import ARCHIVE_VERSION as VERSION
+    from training.memory.selection import ARCHIVE_VERSION as VERSION
     identity = dict(protocol=VERSION, chunk_size=cfg.memory_chunk_size, action_seed='measured-observation-v1', spec=spec, normalization=cfg.norm_stat, cameras=list(cfg.obs_cam_keys), action_channels=list(cfg.used_action_channel_ids), episode_selections=selections, binding_sha256=getattr(cfg, 'memory_binding_sha256', None))
     cfg.task_fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     cfg.enable_wandb = False
@@ -106,15 +106,15 @@ def make_n0(spec, rank, local_rank, world):
             if sync:
                 values["total_norm"] = torch.nn.utils.clip_grad_norm_(self.transformer.parameters(), 2., error_if_nonfinite=True)
                 self.optimizer.step(); self.lr_scheduler.step(); self.optimizer.zero_grad(set_to_none=True)
-            from .runtime import record_metrics
+            from training.memory.runtime import record_metrics
             record_metrics(self, values, batch_idx)
             return values
         def save_checkpoint(self):
-            from .runtime import begin_checkpoint
+            from training.memory.runtime import begin_checkpoint
             begin_checkpoint(self, self.save_dir/f"checkpoint_step_{self.step}")
             super().save_checkpoint()
             if self.config.rank == 0:
-                from .sidecar import write_training_manifest
+                from training.memory.sidecar import write_training_manifest
                 write_training_manifest(self)
             if dist.is_initialized():
                 dist.barrier()

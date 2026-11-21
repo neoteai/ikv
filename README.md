@@ -51,8 +51,6 @@ python -m evaluations.neosim_mem.run --help
 
 Follow the [NeoSim-MEM setup and evaluation command](docs/REPRODUCIBILITY.md#neosim-mem) to install the task definitions and connect the policy endpoint. The task determines the arm count and instruction. The runner defaults to 100 episodes per task and records the client revision by content hash, rollout log and per-seed outcomes. Use the official RoboDojo evaluation harness for RoboDojo tasks.
 
-The [NeoReal-mem physical evaluation protocol](evaluations/neoreal_mem/README.md) covers five tasks with 30 operator-scored trials per task.
-
 ## Attribution
 
 The executor builds on [N0-TWAM](https://research.neoteai.com/n0-twam/). Base model weights are available from [NeoteAI on Hugging Face](https://huggingface.co/NeoteAI/n0-twam-base).

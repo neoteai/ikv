@@ -1,7 +1,7 @@
 """Map the three scorer views to the visual tokens produced by LingBot's VAE."""
 import torch
 
-from ikv_runtime.types import Region
+from other_models_ikv.runtime.types import Region
 
 
 class VideoLayout:

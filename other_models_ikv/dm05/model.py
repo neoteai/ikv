@@ -205,7 +205,7 @@ class Model(ModelTemplate):
 
         model_path, norm_stats_path = _resolve_model_assets(model_cfg)
         self._initialize_runtime(model_path, norm_stats_path)
-        from ikv_runtime.scorer import ScorerBridge
+        from other_models_ikv.runtime.scorer import ScorerBridge
         self._paper_scorer = ScorerBridge(
             source_root=_POLICY_DIR.parents[1], checkpoint=model_cfg["scorer_checkpoint"],
             encoder_path=model_cfg["encoder_path"], device=str(self._inference.device),

@@ -46,7 +46,6 @@ dependencies = [
 
 [project.scripts]
 ikv-task = "n0_twam.task_pipeline.cli:main"
-ikv-neoreal = "evaluations.neoreal_mem.run:main"
 ikv-neosim = "evaluations.neosim_mem.run:main"
 
 [project.optional-dependencies]
@@ -67,9 +66,9 @@ repository = "https://github.com/genalyu/ikv"
 
 [tool.setuptools.packages.find]
 namespaces = false
-include = ["scripts", "n0_twam*", "ikv_runtime*", "training", "training.*",
-           "evaluations", "evaluations.neosim_mem", "evaluations.neoreal_mem", "other_models_ikv", "other_models_ikv.lingbot_va"]
-exclude = ["ikv_runtime.tests*"]
+include = ["scripts", "n0_twam*", "other_models_ikv.runtime*", "training", "training.*",
+           "evaluations", "evaluations.neosim_mem", "other_models_ikv", "other_models_ikv.lingbot_va"]
+exclude = ["other_models_ikv.runtime.tests*"]
 
 [tool.setuptools.package-data]
 "training.parallel_scorer" = ["rl.example.yaml", "sensors.json"]

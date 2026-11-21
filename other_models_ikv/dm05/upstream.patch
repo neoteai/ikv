@@ -289,7 +289,7 @@ index 0000000..db82a9f
 +++ b/opendm/model/dm05/paper_memory.py
 @@ -0,0 +1,102 @@
 +"""Episode-scoped visual memory for the DM0.5 native KV path."""
-+from ikv_runtime.archive import ArchiveBank
++from other_models_ikv.runtime.archive import ArchiveBank
 +
 +
 +class DM05ObservationMemory:
@@ -306,7 +306,7 @@ index 0000000..db82a9f
 +
 +    def observation_request(self, images, sensor_ids, frame_id, timestamp, task, patches_per_view):
 +        from math import isqrt
-+        from ikv_runtime.types import Candidate, Region
++        from other_models_ikv.runtime.types import Candidate, Region
 +        side = isqrt(patches_per_view)
 +        if not side or side * side != patches_per_view:
 +            raise ValueError("DM05 native image tokens must form a square grid")
@@ -399,7 +399,7 @@ index 0000000..47d7548
 +import torch
 +from transformers import Gemma3Config, Gemma3TextConfig, SiglipVisionConfig
 +
-+from ikv_runtime.types import Candidate, Region
++from other_models_ikv.runtime.types import Candidate, Region
 +from opendm.model.dm05.dm05_arch import DM05Config, DM05ForConditionalGeneration
 +from opendm.model.dm05.paper_memory import DM05ObservationMemory
 +

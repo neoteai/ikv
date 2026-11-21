@@ -1,8 +1,8 @@
 """Episode-local native visual KV for LingBot-VA, in its [B,N,H,D] layout."""
 from contextlib import contextmanager
 import torch
-from ikv_runtime.archive import ArchiveBank
-from ikv_runtime.types import Candidate
+from other_models_ikv.runtime.archive import ArchiveBank
+from other_models_ikv.runtime.types import Candidate
 from training.memory.selection import select_observed_video
 
 

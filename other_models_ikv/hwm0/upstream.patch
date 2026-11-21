@@ -228,7 +228,7 @@
 +        self.layers_seen = set()
 +
 +    def _head_candidates(self):
-+        from ikv_runtime import Candidate, Region
++        from other_models_ikv.runtime import Candidate, Region
 +        cfg, step = self.cfg, self.step
 +        gh, gw = cfg.head_grid
 +        frame_id = self.episode.frame_id(step)
@@ -245,7 +245,7 @@
 +        return candidates, freqs
 +
 +    def _packed_candidates(self, packed):
-+        from ikv_runtime import Candidate, Region
++        from other_models_ikv.runtime import Candidate, Region
 +        cfg = self.cfg
 +        if packed is None:
 +            return [], torch.empty(0, cfg.m["head_dim"] // 2, dtype=torch.complex64)
@@ -345,7 +345,7 @@
 +
 +class EpisodeIKV:
 +    def __init__(self, key, cfg, options, scorer, task):
-+        from ikv_runtime import ArchiveBank
++        from other_models_ikv.runtime import ArchiveBank
 +        self.key, self.cfg, self.options, self.task = key, cfg, options, task
 +        self.scorer = scorer
 +        self.bank = ArchiveBank(expected_layers=cfg.m["layers"], max_bytes=options.max_bytes)
@@ -391,7 +391,7 @@
 +    def planner_history(self, step, native_history, subtask, memory):
 +        if self.options.planner_mode == "lower_only":
 +            return native_history
-+        from ikv_runtime import Candidate, Region
++        from other_models_ikv.runtime import Candidate, Region
 +        frames = [s for s in self.frames if s < step]
 +        candidates = [Candidate(f"planner:{self.frame_id(s)}", s/self.cfg.history["control_clock_hz"],
 +            (Region(self.frame_id(s), 0, (0., 0., 1., 1.)),), "hwm_planner_head") for s in frames]
@@ -629,7 +629,7 @@
          }
  
 +    def _load_ikv_scorer(self):
-+        from ikv_runtime import make_scorer
++        from other_models_ikv.runtime import make_scorer
 +        from dataclasses import asdict
 +        self.ikv_scorer = make_scorer(asdict(self.ikv_options),
 +            world_time_hz=self.config.history["control_clock_hz"])
