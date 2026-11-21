@@ -241,6 +241,15 @@ class ScorerReview(unittest.TestCase):
         self.assertAlmostEqual(result["full"],43.5,places=6)
         self.assertAlmostEqual(result["fractional"],40+1/3,places=6)
 
+    def test_only_candidate_patch_cells_enter_scorer(self):
+        self.bridge.register_frame("old", 0, {0: rgb(5)})
+        self.bridge.register_frame("live", 1, {0: rgb(10), 1: rgb(20)})
+        patch = candidate("slot", 1, frame="live", box=(0, 0, 1/8, 1/8))
+        self.bridge.score([patch], "go", 1)
+        packet, _ = self.runtime.packets[-1]
+        self.assertEqual(packet["ids"], ["live:c0:p0"])
+        self.assertEqual(len(packet["features"]), 1)
+
     def test_sensor_and_temporal_regions_are_not_flattened_together(self):
         self.bridge.register_frame("early",1,{0:rgb(10),1:rgb(100)})
         self.bridge.register_frame("late",2,{0:rgb(20)})

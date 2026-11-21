@@ -2,7 +2,7 @@
 
 This encoder never shares weights/features with HWM's native Planner. Image
 features are immutable and reusable; task/subtask-conditioned scores are always
-recomputed. All causal registered image features participate in scoring.
+recomputed. Only cells overlapping candidate patches participate in scoring.
 """
 from __future__ import annotations
 from dataclasses import dataclass
@@ -174,42 +174,48 @@ class ScorerBridge:
         query_time = float(query_time)
         if not math.isfinite(query_time) or query_time < 0:
             raise ValueError("Invalid query time")
-        # Keep future registered observations out of both scores and context.
-        keys = sorted((key for key, f in self._frames.items() if f.time <= query_time),
-                      key=lambda key: (self._frames[key].time, key[0], key[1]))
-        if not keys:
-            raise ValueError("No causal registered observations")
+        keys = sorted({(r.frame_id, r.sensor) for c in candidates for r in c.regions},
+                      key=lambda key: (self._frame_times.get(key[0], float("inf")), key))
         lookup = {key: i for i, key in enumerate(keys)}
+        cells = [set() for key in keys]
         for c in candidates:
             if c.time > query_time:
                 raise ValueError("A future candidate cannot be scored")
             for region in c.regions:
                 key = (region.frame_id, region.sensor)
-                if key not in lookup:
+                if key not in self._frames:
                     raise ValueError("Missing or future observation in KV provenance")
                 if self._frames[key].time > c.time + 1e-6:
                     raise ValueError("Candidate predates a supporting observation")
-        width = 64
+                y0, x0, y1, x1 = region.box
+                cells[lookup[key]].update(
+                    y * 8 + x for y in range(math.floor(y0 * 8), math.ceil(y1 * 8))
+                    for x in range(math.floor(x0 * 8), math.ceil(x1 * 8)))
+        rows = [torch.tensor(sorted(group), dtype=torch.long) for group in cells]
+        counts = torch.tensor([len(row) for row in rows])
         xy = torch.stack(torch.meshgrid(torch.arange(8), torch.arange(8),
                                        indexing="ij"), -1).reshape(-1, 2).float() / 7
         text = self.encoder.task(self._condition(task, subtask, memory)).detach().cpu()
         packet = dict(
-            features=torch.cat([self._frames[key].features for key in keys]),
+            features=torch.cat([self._frames[key].features[row] for key, row in zip(keys, rows)]),
             text=text,
             times=torch.tensor([self._frames[key].time for key in keys],
-                               dtype=torch.float64).repeat_interleave(width),
-            xy=xy.repeat(len(keys), 1),
-            modalities=torch.zeros(len(keys) * width, dtype=torch.long),
-            sensors=torch.tensor([key[1] for key in keys]).repeat_interleave(width),
+                               dtype=torch.float64).repeat_interleave(counts),
+            xy=xy[torch.cat(rows)],
+            modalities=torch.zeros(int(counts.sum()), dtype=torch.long),
+            sensors=torch.tensor([key[1] for key in keys]).repeat_interleave(counts),
             query_time=query_time,
             encoder_revision=self.revision,
-            ids=[f"{key[0]}:c{key[1]}:p{p}" for key in keys for p in range(width)],
+            ids=[f"{key[0]}:c{key[1]}:p{cell}" for key, row in zip(keys, rows) for cell in row.tolist()],
         )
-        result = self.runtime.score(packet, {0: len(keys) * width, 1: 0})
+        result = self.runtime.score(packet, {0: len(packet["ids"]), 1: 0})
         scores = torch.as_tensor(result["scores"]).detach().cpu().float()
-        if scores.shape != (len(keys) * width,) or not torch.isfinite(scores).all().item():
+        if scores.shape != (len(packet["ids"]),) or not torch.isfinite(scores).all().item():
             raise ValueError("Invalid learned scorer output")
-        grids = scores.reshape(len(keys), 8, 8)
+        grids = scores.new_zeros(len(keys), 64)
+        for i, values in enumerate(scores.split(counts.tolist())):
+            grids[i, rows[i]] = values
+        grids = grids.reshape(-1, 8, 8)
         mapped = {}
         for c in candidates:
             value = sum(r.weight * self._region_score(grids[lookup[(r.frame_id, r.sensor)]], r.box)

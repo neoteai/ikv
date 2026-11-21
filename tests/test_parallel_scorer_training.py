@@ -153,7 +153,7 @@ def test_fifo_calibration_averages_tasks_and_draws(tmp_path):
         trainer = SimpleNamespace(patch_size=(1, 1, 1))
 
         def prepare(self, raw, seed, time):
-            return dict(**raw, latent_dict={"targets": torch.zeros(1, 1, 4, 1, 1)}, action_dict={})
+            return dict(**raw, ikv_training={}, latent_dict={"targets": torch.zeros(1, 1, 4, 1, 1)}, action_dict={})
 
         def evaluate(self, prepared, video, budgets, tactile):
             assert video.tolist() == [0., 1., 1., 0.]

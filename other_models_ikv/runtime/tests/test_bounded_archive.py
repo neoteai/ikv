@@ -45,3 +45,39 @@ def test_pre_execution_kv_and_post_execution_eviction():
     with pytest.raises(ValueError, match="post-execution"):
         tx.commit()
     assert bank.candidate_ids == ("2", "3")
+
+
+def test_grpo_history_matches_online_residents_and_execution_ids():
+    from training.parallel_scorer.archive import replay_history
+
+    bank = ArchiveBank(2)
+    capacity = 5
+    times = torch.arange(7).repeat_interleave(2)
+    modes = torch.zeros_like(times)
+
+    def score(ids, time):
+        # Reorder survivors between steps, including exact ties.
+        return (ids * (int(time) + 1) % 7).float()
+
+    executed = []
+    for t in range(7):
+        trace = []
+        past = replay_history(times, modes, t, [capacity, 0], score, trace)
+        assert [sorted(step.tolist()) for step in trace] == executed
+        assert past.tolist() == [int(uid) for uid in bank.candidate_ids]
+        fresh = [Candidate(f"{i:02}", t, (Region(str(t), 0),)) for i in (2*t, 2*t+1)]
+
+        def online_score(candidates):
+            ids = torch.tensor([int(c.uid) for c in candidates])
+            return dict(zip((c.uid for c in candidates), score(ids, t).tolist()))
+
+        tx = bank.begin_step(fresh, capacity, online_score)
+        keep = score(past, t).argsort(descending=True, stable=True)[:capacity-2]
+        expected = sorted(past[keep].tolist() + [2*t, 2*t+1])
+        executed.append(expected)
+        assert [int(uid) for uid in tx.selected_ids] == expected
+        for layer in range(2):
+            keys = torch.tensor([2*t, 2*t+1]).float()[None, :, None] + 100*layer
+            actual, _, valid = tx.layer(layer, keys, -keys)
+            assert actual[:, valid].flatten().tolist() == [i+100*layer for i in expected]
+        tx.commit()

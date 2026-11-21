@@ -310,6 +310,10 @@ def build_ikv_support_plan(memory, device, *, return_groups=False):
         if return_groups:
             raise ValueError("Scorer reward path requires compact_attention=False")
         from .scorer_support import apply_scorer_support
+        if "archive_execution" in memory["config"]:
+            config = memory["config"]
+            config["sampled_capacity"] = config["capacity"]
+            return apply_scorer_support(None, memory, config["scorer_query"])
         spec = memory["config"].pop("scorer_query")
         try:
             plan = build_ikv_support_plan(memory, device, return_groups=False)

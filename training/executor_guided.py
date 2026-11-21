@@ -1,26 +1,25 @@
 """Stage 3: executor FM loss conditioned on a frozen parallel scorer."""
 import torch
 
-from training.parallel_scorer.data import arguments
+from training.parallel_scorer.archive import patch_logits, replay_history
 from training.parallel_scorer.train_rl import native_domain, native_scores, partition_observation_slots
 from training.qwen_scorer.grpo.fm import executor_query_loss
 
 
 @torch.no_grad()
-def select_native_history(scorer, packet, index, modes, budgets):
+def select_native_history(scorer, packet, index, modes, budgets, execution=None):
     if scorer.training or any(parameter.requires_grad for parameter in scorer.parameters()):
         raise ValueError("Stage 3 requires a frozen scorer in evaluation mode")
     history, fixed, quotas = partition_observation_slots(packet, index, modes,
                                                          [budgets[0], budgets[2]])
-    device = next(scorer.parameters()).device
-    with torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
-        logits = scorer(**arguments(packet, device)).float().cpu()[index].mean(-1)
-    if not torch.isfinite(logits).all():
-        raise ValueError("Nonfinite scorer output")
+    history = replay_history(packet["times"][index[:, 0]], modes, packet["query_time"],
+                             [budgets[0], budgets[2]],
+                             lambda ids, t: patch_logits(scorer, packet, index[ids], t), execution)
+    logits = patch_logits(scorer, packet, index[history], packet["query_time"]).cpu()
     selected = []
     for modality, quota in enumerate(quotas):
         pool = history[modes[history] == modality]
-        order = torch.argsort(logits[pool], descending=True, stable=True)
+        order = torch.argsort(logits[modes[history] == modality], descending=True, stable=True)
         selected.append(torch.cat((fixed[modality], pool[order[:quota]])))
     return selected
 
@@ -29,7 +28,9 @@ def guided_loss(trainer, executor, scorer, packet, record, prepared, budgets):
     if not executor.training:
         raise ValueError("Stage 3 requires an executor in training mode")
     index, modes, maps = native_domain(packet, record, prepared, trainer.patch_size)
-    selected = select_native_history(scorer, packet, index, modes, budgets)
+    execution = []
+    selected = select_native_history(scorer, packet, index, modes, budgets, execution)
+    prepared["ikv_training"]["archive_execution"] = execution
     video, tactile = native_scores(selected, maps)
     losses, _ = executor_query_loss(trainer, executor, prepared, video, budgets,
                                     tactile if len(tactile) else None)

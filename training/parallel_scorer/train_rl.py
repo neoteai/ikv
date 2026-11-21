@@ -10,7 +10,8 @@ from pathlib import Path
 from copy import deepcopy
 import torch
 from .model import load_scorer,save_scorer
-from .data import load_record,arguments
+from .data import load_record
+from .archive import patch_logits, replay_history
 from .rl import sample_modalities,path_logprob,group_loss,SensitivityWeights
 from training.qwen_scorer.grpo.train import build_reward
 
@@ -102,6 +103,10 @@ def calibrate_reward(reward, rows, revision, cfg):
                 history, fixed, quotas = partition_observation_slots(
                     packet, index, modes, [budgets[0], budgets[2]])
                 times = packet["times"][index]
+                execution = []
+                history = replay_history(times[:, 0], modes, packet["query_time"], [budgets[0], budgets[2]],
+                                         lambda ids, t: times[ids, 0], execution)
+                prepared["ikv_training"]["archive_execution"] = execution
                 selected = []
                 for modality, quota in enumerate(quotas):
                     pool = history[modes[history] == modality]
@@ -183,17 +188,22 @@ def main():
             pending=[];audits=[]
             for r in group:
                 packet=load_record(r,info["encoder_revision"])
-                args=arguments(packet,device)
                 budgets=list(rng.choice(cfg["budget_choices"])) # video, action, tactile
                 raw=torch.load(r["n0_batch"],map_location="cpu",weights_only=True)
                 noise_seed,time_index=rng.randrange(2**31),rng.randrange(1000)
                 prepared=reward.prepare(raw,noise_seed,time_index)
                 index,modes,maps=native_domain(packet,r,prepared,reward.trainer.patch_size)
                 history,fixed,quotas=partition_observation_slots(packet,index,modes,[budgets[0],budgets[2]])
-                index=index[history].to(device);modes=modes[history].to(device)
-                with torch.no_grad(),torch.autocast("cuda",dtype=torch.bfloat16,enabled=device.startswith("cuda")):
-                    model.eval();z=model(**args).float()[index].mean(-1)
-                    ref=reference(**args).float()[index].mean(-1)
+                model.eval()
+                times = packet["times"][index[:, 0]]
+                execution = []
+                history = replay_history(times, modes, packet["query_time"], [budgets[0], budgets[2]],
+                                         lambda ids, t: patch_logits(model, packet, index[ids], t), execution)
+                prepared["ikv_training"]["archive_execution"] = execution
+                index=index[history];modes=modes[history].to(device)
+                with torch.no_grad():
+                    z=patch_logits(model,packet,index,packet["query_time"])
+                    ref=patch_logits(reference,packet,index,packet["query_time"])
                     paths=[sample_modalities(z,modes,quotas) for _ in range(4)]
                     old=torch.stack([path_logprob(z,modes,p) for p in paths])
                 rewards=[];fm=[]
@@ -214,10 +224,9 @@ def main():
             fractions=fractions[offset:offset+len(group)]*world
             spreads=spreads[offset:offset+len(group)];raw_weights=raw_weights[offset:offset+len(group)]
             for query_index,(r,packet,index,modes,paths,old,ref,rewards) in enumerate(pending):
-                args=arguments(packet,device)
                 model.train()
                 with torch.autocast("cuda",dtype=torch.bfloat16,enabled=device.startswith("cuda")):
-                    new=model(**args).float()[index].mean(-1)
+                    new=patch_logits(model,packet,index,packet["query_time"])
                 loss=group_loss(new,modes,paths,old,rewards)
                 # Explicit logit anchoring, NOT mislabeled as subset-policy KL.
                 anchor=0.
