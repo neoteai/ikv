@@ -35,13 +35,14 @@ def test_server_loads_task_overrides_before_initializing_model(tmp_path, monkeyp
     from server_test_helpers import TWAMServer
 
     namespace = TWAMServer.__init__.__globals__
-    monkeypatch.setitem(namespace, "TWAM_CONFIGS", {"task": EasyDict(port=3000, infer_mode="i2va")})
+    monkeypatch.setitem(namespace, "TWAM_CONFIGS", {"task": EasyDict(port=3000, host="localhost", infer_mode="server")})
     received = {}
     def build(config):
         received.update(config)
-        return SimpleNamespace(generate=lambda: None)
+        return SimpleNamespace()
     monkeypatch.setitem(namespace, "TWAM_Server", build)
     monkeypatch.setitem(namespace, "init_distributed", lambda *args: None)
+    monkeypatch.setitem(namespace, "run_async_server_mode", lambda *args: None)
     overrides = tmp_path / "task.json"
     overrides.write_text(json.dumps({"prompt": "Insert the USB connector"}))
     namespace["run"](SimpleNamespace(config_name="task", task_overrides=overrides, port=None, save_root=None))

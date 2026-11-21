@@ -5,9 +5,6 @@ from contextlib import nullcontext
 import os
 import sys
 import time
-from PIL import Image
-from diffusers.video_processor import VideoProcessor
-from diffusers.utils import export_to_video
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -1341,53 +1338,6 @@ class TWAM_Server:
             # time and drifts KV RoPE off the training geometry.
             return dict(action=action)
 
-    def decode_one_video(self, latents, output_type):
-        latents = latents.to(self.vae.dtype)
-        latents_mean = (
-            torch.tensor(self.vae.config.latents_mean)
-            .view(1, self.vae.config.z_dim, 1, 1, 1)
-            .to(latents.device, latents.dtype)
-        )
-        latents_std = 1.0 / torch.tensor(self.vae.config.latents_std).view(1, self.vae.config.z_dim, 1, 1, 1).to(
-            latents.device, latents.dtype
-        )
-        latents = latents / latents_std + latents_mean
-        video = self.vae.decode(latents, return_dict=False)[0]
-        video = self.video_processor.postprocess_video(video, output_type=output_type)
-        return video
-
-    def load_init_obs(self):
-        imf_dict = {v: np.array(Image.open(os.path.join(self.job_config.input_img_path, f"{v}.png")).convert("RGB")) for v in self.job_config.obs_cam_keys}
-        init_obs = {}
-        init_obs['obs'] = [imf_dict]
-        return init_obs
-
-    @torch.no_grad()
-    def generate(self):
-        self.video_processor = VideoProcessor(vae_scale_factor=1)
-        self._reset(self.job_config.prompt)
-        init_obs = self.load_init_obs()
-        pred_latent_lst = []
-        pred_action_lst = []
-        for chunk_id in range(self.job_config.num_chunks_to_infer):
-            actions, latents = self._infer(init_obs, frame_st_id=(chunk_id * self.job_config.frame_chunk_size))
-            actions = torch.from_numpy(actions)
-            pred_latent_lst.append(latents)
-            pred_action_lst.append(actions)
-        pred_latent = torch.cat(pred_latent_lst, dim=2)
-        pred_action = torch.cat(pred_action_lst, dim=1).flatten(1)
-        self.transformer.clear_cache(self.cache_name)
-        self.streaming_vae.clear_cache()
-        del self.transformer
-        del self.text_encoder
-        torch.cuda.empty_cache()
-        
-        # Move VAE to GPU for decoding
-        if self.enable_offload:
-            self.vae = self.vae.to(self.device).to(self.dtype)
-        
-        decoded_video = self.decode_one_video(pred_latent, 'np')[0]
-        export_to_video(decoded_video, os.path.join(self.save_root, "demo.mp4"), fps=10)
 
 def run(args):    
     
@@ -1412,10 +1362,7 @@ def run(args):
     config.local_rank = local_rank
     config.world_size = world_size
     model = TWAM_Server(config)
-    if config.infer_mode == 'i2va':
-        logger.info(f"******************************USE i2va mode******************************")
-        model.generate()
-    elif config.infer_mode == 'server':
+    if config.infer_mode == 'server':
         logger.info(f"******************************USE Server mode******************************")
         run_async_server_mode(model, local_rank, config.host, port)
     else:

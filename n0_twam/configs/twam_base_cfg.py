@@ -2,10 +2,7 @@
 """Base configuration for the released N0-TWAM model.
 
 Defines the model / action / tactile settings of the released checkpoint
-(20-dim dual-arm EE action; MoT video / tactile / action experts). The inference
-server (twam_server_cfg), the post-training config (twam_posttrain_cfg), and the
-image-to-video-action demo (twam_i2va) all inherit from this and override only
-what they need. Every path below is a placeholder — point it at your own data,
+(20-dim dual-arm EE action; MoT video / tactile / action experts). Serving and post-training configurations inherit these defaults. Every path below is a placeholder — point it at your own data,
 checkpoint, and base model.
 """
 import torch
