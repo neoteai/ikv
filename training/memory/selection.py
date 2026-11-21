@@ -7,6 +7,7 @@ labels, targets or future RGB are accepted here.
 import torch
 
 VERSION = "memory-causal-evict-v4"
+ARCHIVE_VERSION = "native-observation-archive-v4"
 
 
 def scorer_to_native(values):
@@ -43,51 +44,6 @@ def evict(live_ids, live_kinds, scores, incoming_counts, budgets):
         ix = ix[torch.argsort(scores[ix], descending=True, stable=True)]
         kept.append(ids[ix[:budget-incoming]])
     return torch.cat(kept).sort().values
-
-
-def replay(frames, score_prefix, budgets=(3584, 512), video_per_frame=192, action_per_frame=12, chunk_size=2):
-    """Build [2*ceil(F/chunk_size),K] native clean-token IDs (-1 padded) without future access.
-
-    score_prefix(n) must score exactly frames [0,n), in native spatial order.
-    Both phases for target f may consult only frames before f. The action
-    chunk drives toward target video f, so its real RGB is NOT yet observed.
-    A newly generated video phase fits its reserved slots; action insertion
-    never triggers video eviction, so no target-frame score is needed.
-    """
-    if frames < 1 or video_per_frame != 192 or action_per_frame < 1 or chunk_size not in (1,2):
-        raise ValueError("Invalid RGB memory geometry")
-    V = frames * video_per_frame
-    live = torch.empty(0, dtype=torch.long)
-    stages = 2*((frames+chunk_size-1)//chunk_size)
-    plan = torch.full((stages, sum(budgets)), -1, dtype=torch.long)
-    cached = {}
-    for stage in range(stages):
-        group, kind = divmod(stage, 2)
-        frame = group*chunk_size
-        width = min(chunk_size, frames-frame)
-        prefix = frame
-        scores = torch.zeros(len(live))
-        video = live < V
-        incoming = (width*video_per_frame, 0) if kind == 0 else (0, width*action_per_frame)
-        if int(video.sum()) + incoming[0] > budgets[0]:
-            if (live[video] >= prefix*video_per_frame).any():
-                raise ValueError("Cannot score unobserved target RGB")
-            if prefix not in cached:
-                value = torch.as_tensor(score_prefix(prefix)).float().cpu().flatten()
-                if len(value) != prefix*video_per_frame or not torch.isfinite(value).all():
-                    raise ValueError("Scorer must return finite scores for exact observed prefix")
-                cached = {prefix: value}
-            scores[video] = cached[prefix][live[video]]
-        scores[~video] = live[~video].float()  # action history remains recency
-        live = evict(live, (live >= V).long(), scores, incoming, tuple(budgets))
-        plan[stage, :len(live)] = live
-        start = frame*video_per_frame if kind == 0 else V+frame*action_per_frame
-        count = incoming[kind]
-        live = torch.cat((live, torch.arange(start, start+count)))
-    return plan
-
-
-ARCHIVE_VERSION = "native-observation-archive-v4"
 
 
 def archive_replay(frames, score_prefix, budgets=(3584,512), video_per_frame=192,
@@ -142,25 +98,25 @@ def support_from_plan(layout, selected, capacity):
     if selected.ndim == 3 and selected.shape[0] == 1:
         selected = selected[0]
     stages = int(phase[seq >= 0].max())+1
-    if stages >= 2 and stages % 2 == 0 and selected.shape == (stages + stages//2, capacity):
-        noisy = selected[:stages]
-        grounded = noisy.clone()
-        grounded[1::2] = selected[stages:]
-        clean_support = support_from_plan(layout, grounded, capacity)["clean"]
-        noisy_support = support_from_plan(layout, noisy, capacity)["noisy"]
-        return dict(clean=clean_support, noisy=noisy_support)
-    if selected.shape != (stages, capacity):
-        raise ValueError("Plan/phase/capacity mismatch; crops and random chunk widths are forbidden")
+    groups = stages // 2
+    if stages % 2 or selected.shape != (stages + groups, capacity):
+        raise ValueError("Expected noisy reads and post-commit action reads for every chunk")
+    noisy = selected[:stages]
+    grounded = noisy.clone()
+    grounded[1::2] = selected[stages:]
     addresses = torch.cat([((seq == 0) & clean & (kind == k)).nonzero().flatten() for k in (0, 1)])
     if ((seq == 0) & (kind == 2)).any():
         raise ValueError("Tactile tokens are forbidden in RGB Memory plan")
-    valid = selected >= 0
-    if (selected < -1).any() or (selected[valid] >= len(addresses)).any():
-        raise ValueError("Memory plan contains invalid native KV address")
-    mapped = addresses[selected.clamp_min(0)]
-    rows = torch.arange(stages, device=seq.device)[:, None].expand_as(selected)
-    if (phase[mapped[valid]] >= rows[valid]).any():
-        raise ValueError("Future/same-phase clean KV leakage in Memory plan")
-    support = torch.zeros(stages, len(seq), dtype=torch.bool, device=seq.device)
-    support[rows[valid], mapped[valid]] = True
-    return dict(clean=support, noisy=support)
+    def map_rows(rows_selected):
+        valid = rows_selected >= 0
+        if (rows_selected < -1).any() or (rows_selected[valid] >= len(addresses)).any():
+            raise ValueError("Memory plan contains invalid native KV address")
+        mapped = addresses[rows_selected.clamp_min(0)]
+        rows = torch.arange(stages, device=seq.device)[:, None].expand_as(rows_selected)
+        if (phase[mapped[valid]] >= rows[valid]).any():
+            raise ValueError("Future/same-phase clean KV leakage in Memory plan")
+        support = torch.zeros(stages, len(seq), dtype=torch.bool, device=seq.device)
+        support[rows[valid], mapped[valid]] = True
+        return support
+
+    return dict(clean=map_rows(grounded), noisy=map_rows(noisy))

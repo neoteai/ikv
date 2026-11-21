@@ -1,6 +1,6 @@
 import torch
 import pytest
-from training.memory.selection import replay
+from training.memory.selection import archive_replay
 from training.memory.serving_policy import FrozenMemoryRetention, native_ids
 from n0_twam.models.global_kv_retention import token_rows
 from n0_twam.utils.utils import get_mesh_id
@@ -13,13 +13,15 @@ def rows(start,width,kind,update=2):
 @pytest.mark.parametrize("frames",[7,8,23])
 def test_actual_policy_matches_offline_plan_with_denoise_retries(frames):
     budgets=(768,48)
-    scorer=lambda n:torch.sin(torch.arange(n*192).float()*.19)
-    expected=replay(frames,scorer,budgets=budgets,chunk_size=2)
+    plan=archive_replay(frames,lambda n,ids:ids.float(),budgets=budgets,chunk_size=2)
+    stages=2*((frames+1)//2)
+    expected=plan[:stages].clone()
+    expected[1::2]=plan[stages:]
     def sparse(prefix, cells, query_frame):
         ids = torch.tensor(cells)
         frame, slot = ids // 192, ids % 192
         native = frame*192 + (slot%64//8)*24 + (slot//64)*8 + slot%8
-        return scorer(prefix)[native]
+        return native.float()
     policy=FrozenMemoryRetention("cpu",sparse,budgets,observed_prefix=lambda:frames)
     mask=torch.zeros(sum(budgets),dtype=torch.bool)
     for stage,wanted in enumerate(expected):
