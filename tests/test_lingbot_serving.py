@@ -39,7 +39,7 @@ def test_ground_prediction_action_and_recall(monkeypatch):
         run(False, 2, [frame]*3)
         run(True, 2, [10+frame])
     assert run(False, 1, [99]) == [0]*3+[11,12,99]
-    assert run(True, 0, [98]) == [0]*3+[11,12,99,98]
+    assert run(True, 0, [98]) == [0]*3+[12,99,98]
     assert len(memory.video.bank.candidates) == 6
 
 
@@ -120,3 +120,12 @@ def test_checkpoint_bundle_uses_training_archive_and_budgets(tmp_path, monkeypat
     server.transformer.blocks.append(SimpleNamespace(attn1=SimpleNamespace()))
     memory=PolicyMemory(server,"pick")
     assert (memory.video.budget,memory.action_budget)==(384,48)
+
+def test_action_training_plan_reserves_slots_for_current_chunk():
+    from training.memory.selection import archive_replay
+    plan = archive_replay(7, lambda n, ids: ids.float(), (6, 3), 2, 1, 2)
+    # At frame 4, video sees the three most recent grounded actions. The
+    # incoming two-action chunk can read only the last of those actions.
+    assert plan[4][plan[4] >= 14].tolist() == [15, 16, 17]
+    assert plan[5][plan[5] >= 14].tolist() == [17]
+    assert plan[7][plan[7] >= 14].tolist() == [18, 19]

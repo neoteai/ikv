@@ -87,7 +87,7 @@ def replay(frames, score_prefix, budgets=(3584, 512), video_per_frame=192, actio
     return plan
 
 
-ARCHIVE_VERSION = "native-observation-archive-v2"
+ARCHIVE_VERSION = "native-observation-archive-v3"
 
 
 def archive_replay(frames, score_prefix, budgets=(3584,512), video_per_frame=192,
@@ -118,8 +118,13 @@ def archive_replay(frames, score_prefix, budgets=(3584,512), video_per_frame=192
             raise ValueError("Visual budget cannot hold the incoming chunk")
         selected = rank(prefix, resident, video_budget-len(fresh))
         resident = rank(prefix+width, torch.cat((resident, fresh)), video_budget)
-        actions = torch.arange(max(0,prefix*action_per_frame-action_budget),prefix*action_per_frame)+action_base
-        for kind in (0,1):
+        action_end = prefix * action_per_frame
+        for kind in (0, 1):
+            incoming = width * action_per_frame if kind == 1 else 0
+            if incoming > action_budget:
+                raise ValueError("Action budget cannot hold the incoming chunk")
+            start = max(0, action_end - (action_budget - incoming))
+            actions = torch.arange(start, action_end) + action_base
             visible = torch.cat((selected,actions))
             plan[group*2+kind,:len(visible)] = visible
     return plan

@@ -73,10 +73,15 @@ class PolicyMemory:
             parts = [visual, self.actions.get(index)]
         else:
             prior_action = self.actions.get(index)
+            if action:
+                room = self.action_budget - key.shape[1]
+                if room < 0:
+                    raise ValueError("Action budget cannot hold the incoming chunk")
+                if prior_action is not None:
+                    prior_action = tuple(v[:, v.shape[1]-min(room, v.shape[1]):] for v in prior_action)
             if action and update == 2:
-                joined = pair if prior_action is None else tuple(
+                pending[index] = pair if prior_action is None else tuple(
                     torch.cat(v, dim=1) for v in zip(prior_action, pair))
-                pending[index] = tuple(v[:, -self.action_budget:] for v in joined)
                 parts = [self.video.history(index, key.device), pending[index]]
             else:
                 parts = [self.video.history(index, key.device), prior_action]
