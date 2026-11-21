@@ -50,3 +50,19 @@ under `heuristic`; weights are resampled on each read. For stage two, set
 under `scorer_keep`. Generate it for that exact observation prefix and patch
 layout before training. The trainer collates the samples and performs its
 usual forward, backward and optimizer update.
+
+Use a complete VPP2 YAML with model and optimizer settings, the dataset above,
+`batch_size: 1`, and `train_mode: video_only` or `joint`. Launch the native
+trainer through the IKV entry point in the patched VPP2 environment:
+
+```sh
+python -m other_models_ikv.vpp2.train --config train.yaml
+python -m other_models_ikv.vpp2.train --config train.yaml \
+  data.train.stage=scorer data.val.stage=scorer \
+  resume_ckpt="$STAGE1_WEIGHTS" output_dir="$STAGE2_OUTPUT"
+```
+
+Use the first stage's weight checkpoint from the same model architecture.
+The second command initializes the executor from those weights and starts a
+fresh optimizer. For multiple GPUs use the environment's Accelerate launcher
+with the same module and arguments.
