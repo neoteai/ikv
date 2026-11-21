@@ -42,13 +42,17 @@ class ObservedPrefix:
             self.frames.append(values.reshape(3,8,8,-1))
             self.digests.append(digest)
 
-    def score_cells(self, prefix, cells):
+    def score_cells(self, prefix, cells, query_frame=None):
         """Score frame/camera/row/column addresses from available observations."""
         ids = torch.as_tensor(cells)
         if (not 1 <= prefix <= len(self.frames) or ids.dtype != torch.long
                 or ids.ndim != 1 or not len(ids) or ids.min() < 0
                 or ids.max() >= prefix * 192 or len(ids.unique()) != len(ids)):
             raise ValueError("Expected distinct observed scorer cells")
+        if query_frame is None:
+            query_frame = prefix - 1
+        if type(query_frame) is not int or query_frame not in (prefix - 1, prefix):
+            raise ValueError("Query must address the last observed or incoming frame")
         frames, offsets = ids // 192, ids % 192
         features = torch.empty((len(ids), self.frames[0].shape[-1]), dtype=self.frames[0].dtype)
         for frame in frames.unique().tolist():
@@ -58,7 +62,7 @@ class ObservedPrefix:
             features=features, text=self.text, times=frames.float()*self.step_seconds,
             xy=torch.stack((offsets % 64 // 8, offsets % 8), dim=1).float()/7,
             modalities=torch.zeros_like(ids), sensors=self.sensor_ids[offsets // 64],
-            query_time=(prefix-1)*self.step_seconds, ids=ids.tolist(),
+            query_time=float(torch.tensor(query_frame, dtype=torch.float32)*self.step_seconds), ids=ids.tolist(),
             encoder_revision=self.scorer.info["encoder_revision"])).cpu()
 
     def score_history(self,history_prefix,observed_prefix):
@@ -150,7 +154,7 @@ def main():
                     images=np.load(io.BytesIO(data),allow_pickle=False)
                     sessions[sid].append(int(req["start"]),images);out=dict(frames=len(sessions[sid].frames))
                 elif op=="score_cells":
-                    out=dict(scores=sessions[sid].score_cells(int(req["prefix"]),req["cells"]).tolist())
+                    out=dict(scores=sessions[sid].score_cells(int(req["prefix"]),req["cells"],req.get("query_frame")).tolist())
                 elif op=="score_history":
                     out=dict(scores=sessions[sid].score_history(
                         int(req["history_prefix"]),int(req["observed_prefix"])).tolist())

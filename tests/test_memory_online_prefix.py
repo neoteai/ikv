@@ -72,3 +72,21 @@ def test_policy_camera_order_and_observation_time_reach_scorer():
     bank = ObservedPrefix(Encoder(), InspectPacket(), "pick", (2, 0, 1), .25)
     bank.append(0, np.zeros((2, 3, 256, 256, 3), dtype=np.uint8))
     assert bank.score(2).shape == (384,)
+
+
+def test_sparse_reads_and_writes_use_decision_time_without_future_features():
+    packets = []
+    class ClockScorer(Scorer):
+        def logits(self, packet):
+            packets.append(packet)
+            return super().logits(packet)
+
+    bank = ObservedPrefix(Encoder(), ClockScorer(), "task", step_seconds=0.4)
+    bank.append(0, np.zeros((2,3,256,256,3), dtype=np.uint8))
+    bank.score_cells(1, [63], query_frame=1)
+    bank.score_cells(2, [63, 192], query_frame=1)
+    assert packets[0]["query_time"] == packets[1]["query_time"]
+    assert packets[0]["times"].tolist() == [0.]
+    assert packets[1]["times"].tolist() == [0., packets[1]["query_time"]]
+    with pytest.raises(ValueError, match="observed scorer cells"):
+        bank.score_cells(1, [192], query_frame=1)

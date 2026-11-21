@@ -43,8 +43,8 @@ class ScorerClient:
         self.call("append",start=self.next_frame,images=base64.b64encode(stream.getvalue()).decode())
         self.next_frame+=len(images)
 
-    def score_cells(self, prefix, cells):
-        return self.call("score_cells", prefix=prefix, cells=cells)["scores"]
+    def score_cells(self, prefix, cells, query_frame=None):
+        return self.call("score_cells", prefix=prefix, cells=cells, query_frame=query_frame)["scores"]
 
     def score(self,prefix):
         return torch.tensor(self.call("score",prefix=prefix)["scores"],dtype=torch.float32)

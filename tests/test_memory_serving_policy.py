@@ -15,7 +15,7 @@ def test_actual_policy_matches_offline_plan_with_denoise_retries(frames):
     budgets=(768,48)
     scorer=lambda n:torch.sin(torch.arange(n*192).float()*.19)
     expected=replay(frames,scorer,budgets=budgets,chunk_size=2)
-    def sparse(prefix, cells):
+    def sparse(prefix, cells, query_frame):
         ids = torch.tensor(cells)
         frame, slot = ids // 192, ids % 192
         native = frame*192 + (slot%64//8)*24 + (slot//64)*8 + slot%8
@@ -57,7 +57,8 @@ def commit_rows(policy, mask, r):
 
 def test_scoring_uses_only_committed_cells_before_incoming_observation():
     calls = []
-    def score(prefix, cells):
+    def score(prefix, cells, query_frame):
+        assert query_frame == prefix
         calls.append((prefix, cells))
         return -torch.tensor(cells).float()
     policy = FrozenMemoryRetention("cpu", score, (768, 48), observed_prefix=lambda: 8)
@@ -71,7 +72,7 @@ def test_scoring_uses_only_committed_cells_before_incoming_observation():
 
 def test_scorer_read_rejects_unobserved_or_malformed_cells():
     observed = [2]
-    policy = FrozenMemoryRetention("cpu", lambda n, cells: [], (768, 48),
+    policy = FrozenMemoryRetention("cpu", lambda n, cells, query_frame: [], (768, 48),
                                    observed_prefix=lambda: observed[0])
     mask = torch.zeros(816, dtype=torch.bool)
     commit_rows(policy, mask, rows(0, 2, 0))
@@ -85,7 +86,7 @@ def test_scorer_read_rejects_unobserved_or_malformed_cells():
 def test_post_grounding_can_restore_previously_unread_kv_in_all_layers():
     from types import SimpleNamespace
     from n0_twam.models.mot import SharedSelfAttention
-    policy = FrozenMemoryRetention("cpu", lambda n, cells: -torch.tensor(cells).float(),
+    policy = FrozenMemoryRetention("cpu", lambda n, cells, query_frame: -torch.tensor(cells).float(),
                                    (384, 12), observed_prefix=lambda: 3)
     layers = []
     for _ in range(2):
@@ -122,7 +123,7 @@ def test_prediction_pair_restores_grounded_native_layers():
     from test_global_kv_retention import tiny_model, model_input, cache_snapshot, assert_cache_equal
 
     model = tiny_model()
-    policy = FrozenMemoryRetention("cpu", lambda n, cells: torch.tensor(cells).float(),
+    policy = FrozenMemoryRetention("cpu", lambda n, cells, query_frame: torch.tensor(cells).float(),
                                    (4, 20), observed_prefix=lambda: 1)
     model.mot.retention_policies["test"] = policy
 

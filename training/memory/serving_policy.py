@@ -61,7 +61,7 @@ class FrozenMemoryRetention(MultimodalKVRetention):
             observed = self.observed_prefix()
             if type(observed) is not int or not 0 < prefix <= observed:
                 raise ValueError("Incoming RGB exceeds the available observed prefix")
-            scores[video] = self.patch_scores(prefix, current[video])
+            scores[video] = self.patch_scores(prefix, current[video], prefix)
         kept=evict(current,kinds,scores,incoming,tuple(int(v) for v in self.budgets[:2]))
         victims=live[~torch.isin(current,kept)]
         remaining=mask.clone();remaining[victims]=False
@@ -69,14 +69,14 @@ class FrozenMemoryRetention(MultimodalKVRetention):
         if len(slots)!=count:raise ValueError("Native KV capacity mismatch")
         return slots,victims
 
-    def patch_scores(self, prefix, ids):
+    def patch_scores(self, prefix, ids, query_frame):
         patches = ids // 2
         frames, slots = patches // 192, patches % 192
         if (frames >= prefix).any():
             raise ValueError("Cannot score target/future RGB")
         cells = frames*192 + (slots % 24 // 8)*64 + (slots // 24)*8 + slots % 8
         ordered, order = cells.sort()
-        value = self.score_cells(prefix, ordered.tolist())
+        value = self.score_cells(prefix, ordered.tolist(), query_frame)
         logits = torch.as_tensor(value, device=self.device, dtype=torch.float32)
         if logits.shape != ordered.shape or not torch.isfinite(logits).all():
             raise ValueError("Frozen scorer returned malformed resident scores")
@@ -97,7 +97,7 @@ class FrozenMemoryRetention(MultimodalKVRetention):
         prefix = int(rows["world_time_id"].max()) + 1
         if prefix > self.observed_prefix():
             raise ValueError("Cannot retain unobserved RGB")
-        scores = self.patch_scores(prefix, ids)
+        scores = self.patch_scores(prefix, ids, prefix - 1)
         order = ids.argsort()
         keep = order[scores[order].argsort(descending=True, stable=True)[:self.budgets[0]]]
         source = keep[keep >= len(live)] - len(live)
