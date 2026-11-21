@@ -173,3 +173,21 @@ def test_heuristic_uses_the_same_budget_during_warmup():
         keep = heuristic_history(12, times=times, decision_time=2, is_visual=times >= 0,
                                  contact_duration=zero, class_recency=zero, task_similarity=zero)
         assert torch.equal(keep, torch.ones(count, dtype=torch.bool))
+
+
+def test_vpp2_encodes_observations_independently_at_native_anchors():
+    from types import SimpleNamespace
+    from other_models_ikv.vpp2.dataset import encode_observations
+
+    calls = []
+    def encode(frames, *, tiled):
+        calls.append((frames.shape[2], tiled))
+        return frames.cumsum(2)[:, :, ::4]
+
+    model = SimpleNamespace(vae=SimpleNamespace(temporal_downsample_factor=4),
+                            _encode_video_latents=encode)
+    video = torch.arange(1., 10.).reshape(1, 1, 9, 1, 1)
+    current = torch.full_like(video[:, :, :1], 17.)
+    latents = encode_observations(model, video, current, tiled=True)
+    assert latents.flatten().tolist() == [1., 5., 9., 17.]
+    assert calls == [(1, True)] * 4

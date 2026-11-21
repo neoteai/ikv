@@ -42,3 +42,14 @@ def tshape_history_map(frame_count, height, width):
         weights[index,:len(cells)] = patch[cells]
     offsets = torch.arange(frame_count)[:,None,None]*192
     return (rows[None]+offsets).flatten(0,1), weights.repeat(frame_count,1)
+
+
+def encode_observations(model, video, current, *, tiled):
+    """Encode each native observation with the same cold VAE state as serving."""
+    import torch
+
+    stride = int(model.vae.temporal_downsample_factor)
+    anchors = list(video[:, :, ::stride].split(1, dim=2))
+    if current is not None:
+        anchors.append(current)
+    return torch.cat([model._encode_video_latents(frame, tiled=tiled) for frame in anchors], dim=2)

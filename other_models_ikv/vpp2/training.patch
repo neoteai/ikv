@@ -1,8 +1,28 @@
-diff --git a/src/vpp2/models/wan21_14b/vpp2.py b/src/vpp2/models/wan21_14b/vpp2.py
-index b7134a0..fa5b002 100644
 --- a/src/vpp2/models/wan21_14b/vpp2.py
 +++ b/src/vpp2/models/wan21_14b/vpp2.py
-@@ -1355,6 +1355,11 @@ class VPP2(torch.nn.Module):
+@@ -793,11 +793,16 @@
+                 condition_observation_video = condition_observation_video.to(
+                     device=self.device, dtype=self.torch_dtype, non_blocking=True
+                 )
+-            condition_latents = self._encode_separate_condition_latents(
+-                condition_input_video,
+-                condition_observation_video=condition_observation_video,
+-                tiled=tiled,
+-            )
++            if sample.get("ikv_history_keep") is not None:
++                from other_models_ikv.vpp2.dataset import encode_observations
++                condition_latents = encode_observations(
++                    self, condition_input_video, condition_observation_video, tiled=tiled)
++            else:
++                condition_latents = self._encode_separate_condition_latents(
++                    condition_input_video,
++                    condition_observation_video=condition_observation_video,
++                    tiled=tiled,
++                )
+             logical_latent_frames = (num_frames - 1) // int(self.vae.temporal_downsample_factor) + 1
+             if condition_latents.shape[2] > logical_latent_frames:
+                 raise ValueError(
+@@ -1355,6 +1360,11 @@
              video_tokens_per_frame=int(video_pre["meta"]["tokens_per_frame"]),
              device=video_tokens.device,
          )
@@ -14,11 +34,31 @@ index b7134a0..fa5b002 100644
          tokens_out = self.mot(
              embeds_all={"video": video_tokens, "action": action_tokens},
              attention_mask=attention_mask,
-diff --git a/src/vpp2/models/wan21_14b/wan21.py b/src/vpp2/models/wan21_14b/wan21.py
-index 96396b5..0e34632 100644
 --- a/src/vpp2/models/wan21_14b/wan21.py
 +++ b/src/vpp2/models/wan21_14b/wan21.py
-@@ -529,6 +529,7 @@ class Wan21VideoModel(torch.nn.Module):
+@@ -379,11 +379,16 @@
+                     dtype=self.torch_dtype,
+                     non_blocking=True,
+                 )
+-            condition_latents = self._encode_separate_condition_latents(
+-                condition_video,
+-                condition_observation_video=condition_observation_video,
+-                tiled=tiled,
+-            )
++            if sample.get("ikv_history_keep") is not None:
++                from other_models_ikv.vpp2.dataset import encode_observations
++                condition_latents = encode_observations(
++                    self, condition_video, condition_observation_video, tiled=tiled)
++            else:
++                condition_latents = self._encode_separate_condition_latents(
++                    condition_video,
++                    condition_observation_video=condition_observation_video,
++                    tiled=tiled,
++                )
+             if condition_latents.shape[3:] != input_latents.shape[3:]:
+                 raise ValueError(
+                     "History condition and target must produce the same latent spatial "
+@@ -529,6 +534,7 @@
              timestep,
          )
          pred = self.dit(
@@ -26,11 +66,9 @@ index 96396b5..0e34632 100644
              x=noisy_latents,
              timestep=timestep,
              context=inputs["context"],
-diff --git a/src/vpp2/models/wan21_14b/wan_video_dit.py b/src/vpp2/models/wan21_14b/wan_video_dit.py
-index 753b2cd..acbd830 100644
 --- a/src/vpp2/models/wan21_14b/wan_video_dit.py
 +++ b/src/vpp2/models/wan21_14b/wan_video_dit.py
-@@ -575,6 +575,7 @@ class WanVideoDiT(nn.Module):
+@@ -575,6 +575,7 @@
          condition_latents=None,
          **kwargs,
      ):
@@ -38,7 +76,7 @@ index 753b2cd..acbd830 100644
          pre = self.pre_dit(
              x=x,
              timestep=timestep,
-@@ -592,6 +593,10 @@ class WanVideoDiT(nn.Module):
+@@ -592,6 +593,10 @@
                  int(pre["meta"]["tokens_per_frame"]),
                  tokens.device,
              )
