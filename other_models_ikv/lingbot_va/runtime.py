@@ -42,10 +42,11 @@ class ObservedVideoCache:
 
     def prepare_read(self, frames):
         width = frames * self.patches
-        if not 0 < width <= self.budget:
+        if not 0 <= width <= self.budget:
             raise ValueError("Visual budget must hold the incoming chunk")
         if width != self.read_width:
-            self.read_ids = ranked_patch_ids(self.bank.candidates, self.budget-width, self.resident_scores)
+            self.read_ids = (self.bank.candidate_ids if width == 0 else
+                             ranked_patch_ids(self.bank.candidates, self.budget-width, self.resident_scores))
             self.read_layers.clear()
             self.read_width = width
 

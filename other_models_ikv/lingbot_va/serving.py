@@ -50,7 +50,7 @@ class PolicyMemory:
             raise ValueError("Scorer and executor observation clocks differ")
         context = self.video.ground(self.layout.regions(self.video.frames, frames)) if grounding else nullcontext()
         if not grounding:
-            self.video.prepare_read(frames)
+            self.video.prepare_read(0 if action and update == 2 else frames)
         pending = {}
         with context as stage:
             self._call = (action, update, stage, pending)

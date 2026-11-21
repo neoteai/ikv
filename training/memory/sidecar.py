@@ -45,7 +45,7 @@ def load_plan(config, task, episode, start, end, payloads, cameras, root):
     if not torch.equal(anchors, data["frame_ids"]):
         raise ValueError("Memory plan and actual VAE frame anchors differ")
     F = int(payloads[f"{cameras[0]}.latent_num_frames"])
-    if data["selected"].shape != (2*((F+config.memory_chunk_size-1)//config.memory_chunk_size), sum(config.memory_budgets)):
+    if data["selected"].shape != (3*((F+config.memory_chunk_size-1)//config.memory_chunk_size), sum(config.memory_budgets)):
         raise ValueError("Memory plan shape mismatch")
     return data["selected"]
 

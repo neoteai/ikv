@@ -129,3 +129,17 @@ def test_action_training_plan_reserves_slots_for_current_chunk():
     assert plan[4][plan[4] >= 14].tolist() == [15, 16, 17]
     assert plan[5][plan[5] >= 14].tolist() == [17]
     assert plan[7][plan[7] >= 14].tolist() == [18, 19]
+
+
+def test_observed_action_reads_post_commit_visuals_without_future_leakage():
+    from training.memory.selection import archive_replay, support_from_plan
+    plan = archive_replay(4, lambda prefix, ids: ids.float(), (2,2), 1, 1, 2)
+    video = torch.tensor([0,0,2,2])
+    action = video+1
+    phase = torch.cat((video,video,action,action))
+    layout = dict(seq=torch.zeros_like(phase),phase=phase,
+                  clean=torch.tensor([False]*4+[True]*4+[False]*4+[True]*4),
+                  kind=torch.tensor([0]*8+[1]*8))
+    masks = support_from_plan(layout,plan,4)
+    assert masks["clean"][3,:8].nonzero().flatten().tolist() == [6,7]
+    assert not masks["noisy"][3,:8].any()

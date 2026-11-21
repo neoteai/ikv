@@ -78,12 +78,15 @@ def install_mask_adapter():
         kind = torch.cat([torch.zeros(2*V,device=device),torch.ones(2*A,device=device),
             torch.zeros(padded_length,device=device)]).long()
         seq = torch.where(phase>=0,0,-1)
-        plan = support_from_plan(dict(seq=seq,phase=phase,clean=clean,kind=kind), selected, selected.shape[-1])["clean"]
+        plan = support_from_plan(dict(seq=seq,phase=phase,clean=clean,kind=kind), selected, selected.shape[-1])
         def mask(b,h,q,k):
             valid = (seq[q]>=0)&(seq[k]>=0)
             same = (phase[q]==phase[k])&(clean[q]==clean[k])
-            prior = (phase[k]<phase[q])&clean[k]&plan[phase[q].clamp_min(0),k]
-            return valid&(same|prior)
+            row = phase[q].clamp_min(0)
+            visible = torch.where(clean[q], plan["clean"][row,k], plan["noisy"][row,k])
+            prior = (phase[k]<phase[q]) & clean[k] & visible
+            predicted_video = (~clean[q]) & (~clean[k]) & (kind[q]==1) & (kind[k]==0) & (phase[k]+1==phase[q])
+            return valid & (same | prior | predicted_video)
         FlexAttnFunc.attention_mask = FlexAttnFunc.compiled_create_block_mask(
             mask,1,1,len(seq),len(seq),device=device,BLOCK_SIZE=64,_compile=True)
     FlexAttnFunc.init_mask = staticmethod(init)

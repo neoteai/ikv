@@ -87,7 +87,7 @@ def replay(frames, score_prefix, budgets=(3584, 512), video_per_frame=192, actio
     return plan
 
 
-ARCHIVE_VERSION = "native-observation-archive-v3"
+ARCHIVE_VERSION = "native-observation-archive-v4"
 
 
 def archive_replay(frames, score_prefix, budgets=(3584,512), video_per_frame=192,
@@ -99,7 +99,7 @@ def archive_replay(frames, score_prefix, budgets=(3584,512), video_per_frame=192
     if video_budget < video_per_frame or action_budget < 0:
         raise ValueError("Budget cannot hold current visual observation")
     stages = 2*((frames+chunk_size-1)//chunk_size)
-    plan = torch.full((stages, sum(budgets)), -1, dtype=torch.long)
+    plan = torch.full((stages + stages//2, sum(budgets)), -1, dtype=torch.long)
     action_base = frames*video_per_frame
     resident = torch.empty(0, dtype=torch.long)
 
@@ -127,6 +127,9 @@ def archive_replay(frames, score_prefix, budgets=(3584,512), video_per_frame=192
             actions = torch.arange(start, action_end) + action_base
             visible = torch.cat((selected,actions))
             plan[group*2+kind,:len(visible)] = visible
+            if kind == 1:
+                grounded = torch.cat((resident, actions))
+                plan[stages+group, :len(grounded)] = grounded
     return plan
 
 
@@ -139,6 +142,13 @@ def support_from_plan(layout, selected, capacity):
     if selected.ndim == 3 and selected.shape[0] == 1:
         selected = selected[0]
     stages = int(phase[seq >= 0].max())+1
+    if stages >= 2 and stages % 2 == 0 and selected.shape == (stages + stages//2, capacity):
+        noisy = selected[:stages]
+        grounded = noisy.clone()
+        grounded[1::2] = selected[stages:]
+        clean_support = support_from_plan(layout, grounded, capacity)["clean"]
+        noisy_support = support_from_plan(layout, noisy, capacity)["noisy"]
+        return dict(clean=clean_support, noisy=noisy_support)
     if selected.shape != (stages, capacity):
         raise ValueError("Plan/phase/capacity mismatch; crops and random chunk widths are forbidden")
     addresses = torch.cat([((seq == 0) & clean & (kind == k)).nonzero().flatten() for k in (0, 1)])
