@@ -1,7 +1,7 @@
 """Stage 3: executor FM loss conditioned on a frozen parallel scorer."""
 import torch
 
-from training.parallel_scorer.archive import patch_logits, replay_history
+from training.parallel_scorer.archive import patch_logits, replay_history, commit_frame
 from training.parallel_scorer.train_rl import native_domain, native_scores, partition_observation_slots
 from training.qwen_scorer.grpo.fm import executor_query_loss
 
@@ -21,7 +21,10 @@ def select_native_history(scorer, packet, index, modes, budgets, execution=None)
         pool = history[modes[history] == modality]
         order = torch.argsort(logits[modes[history] == modality], descending=True, stable=True)
         selected.append(torch.cat((fixed[modality], pool[order[:quota]])))
-    return selected
+    retained = commit_frame(history, torch.where(packet["times"][index[:, 0]] == packet["query_time"])[0],
+                            modes, [budgets[0], budgets[2]],
+                            lambda ids, t: patch_logits(scorer, packet, index[ids], t), packet["query_time"])
+    return selected, retained
 
 
 def guided_loss(trainer, executor, scorer, packet, record, prepared, budgets):
@@ -29,8 +32,9 @@ def guided_loss(trainer, executor, scorer, packet, record, prepared, budgets):
         raise ValueError("Stage 3 requires an executor in training mode")
     index, modes, maps = native_domain(packet, record, prepared, trainer.patch_size)
     execution = []
-    selected = select_native_history(scorer, packet, index, modes, budgets, execution)
+    selected, retained = select_native_history(scorer, packet, index, modes, budgets, execution)
     prepared["ikv_training"]["archive_execution"] = execution
+    prepared["ikv_training"]["query_retained"] = retained
     video, tactile = native_scores(selected, maps)
     losses, _ = executor_query_loss(trainer, executor, prepared, video, budgets,
                                     tactile if len(tactile) else None)

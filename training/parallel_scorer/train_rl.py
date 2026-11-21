@@ -11,7 +11,7 @@ from copy import deepcopy
 import torch
 from .model import load_scorer,save_scorer
 from .data import load_record
-from .archive import patch_logits, replay_history
+from .archive import patch_logits, replay_history, commit_frame
 from .rl import sample_modalities,path_logprob,group_loss,SensitivityWeights
 from training.qwen_scorer.grpo.train import build_reward
 
@@ -107,6 +107,9 @@ def calibrate_reward(reward, rows, revision, cfg):
                 history = replay_history(times[:, 0], modes, packet["query_time"], [budgets[0], budgets[2]],
                                          lambda ids, t: times[ids, 0], execution)
                 prepared["ikv_training"]["archive_execution"] = execution
+                prepared["ikv_training"]["query_retained"] = commit_frame(
+                    history, torch.where(times[:, 0] == packet["query_time"])[0], modes,
+                    [budgets[0], budgets[2]], lambda ids, t: times[ids, 0], packet["query_time"])
                 selected = []
                 for modality, quota in enumerate(quotas):
                     pool = history[modes[history] == modality]
@@ -200,6 +203,10 @@ def main():
                 history = replay_history(times, modes, packet["query_time"], [budgets[0], budgets[2]],
                                          lambda ids, t: patch_logits(model, packet, index[ids], t), execution)
                 prepared["ikv_training"]["archive_execution"] = execution
+                prepared["ikv_training"]["query_retained"] = commit_frame(
+                    history, torch.where(times == packet["query_time"])[0], modes,
+                    [budgets[0], budgets[2]], lambda ids, t: patch_logits(model, packet, index[ids], t),
+                    packet["query_time"])
                 index=index[history];modes=modes[history].to(device)
                 with torch.no_grad():
                     z=patch_logits(model,packet,index,packet["query_time"])

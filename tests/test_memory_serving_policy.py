@@ -175,7 +175,8 @@ def test_fm_archive_trace_matches_streamed_layer_keys_and_values():
     replay_history(times, torch.zeros_like(times), 2, [2,0], lambda ids,t: -ids.float(), trace)
     spec = dict(target_phase=6, video_scores=torch.tensor([0,0,0,0,1,1,0,0]), budgets=[2,22,0])
     memory = dict(layout=layout, splits=[8,8,4,4,0,0,0], rows=dict(world_time_id=phase.float()/2),
-                  config=dict(capacity=24, compact_attention=True, scorer_query=spec, archive_execution=trace))
+                  config=dict(capacity=24, compact_attention=True, scorer_query=spec, archive_execution=trace,
+                              query_retained=torch.tensor([0,1])))
     hidden = torch.randn(1,24,4)
     text = torch.randn(1,3,4)
     ts, emb = torch.randn(1,24,6,4), torch.randn(1,24,4)
@@ -188,7 +189,7 @@ def test_fm_archive_trace_matches_streamed_layer_keys_and_values():
     streamed = []
     for attention in online.shared_attn:
         attention.register_forward_pre_hook(lambda module,args: streamed.append((args[1],args[2])))
-    for stage in range(5):
+    for stage in range(6):
         streamed.clear()
         is_action = stage % 2
         idx = torch.where(clean & (phase == stage))[0]

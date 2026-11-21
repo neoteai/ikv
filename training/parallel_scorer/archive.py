@@ -20,6 +20,22 @@ def patch_logits(model, packet, cells, query_time):
 
 
 @torch.no_grad()
+def commit_frame(resident, fresh, modes, capacities, score, time):
+    """Rank the entire resident-plus-observed union after a grounding step."""
+    candidates = torch.cat((resident, fresh))
+    logits = score(candidates, time).to(resident.device)
+    if logits.shape != candidates.shape or not torch.isfinite(logits).all():
+        raise ValueError("Expected one finite score per native patch")
+    retained = []
+    for kind, capacity in enumerate(capacities):
+        pool = torch.where(modes[candidates] == kind)[0]
+        order = logits[pool].argsort(descending=True, stable=True)[:capacity]
+        retained.append(pool[order])
+    # Preserve chronological/native order for exact-score ties at the next step.
+    return candidates[torch.cat(retained).sort().values]
+
+
+@torch.no_grad()
 def replay_history(times, modes, query_time, capacities, score, execution=None):
     """Each observed step commits its best old+new patches for the next decision."""
     resident = torch.empty(0, dtype=torch.long, device=times.device)
@@ -37,17 +53,7 @@ def replay_history(times, modes, query_time, capacities, score, execution=None):
                 order = pre_scores[pool].argsort(descending=True, stable=True)[:quota]
                 selected.extend((resident[pool[order]], current))
             read = torch.cat(selected)
-        candidates = torch.cat((resident, fresh))
-        logits = score(candidates, time).to(times.device)
-        if logits.shape != candidates.shape or not torch.isfinite(logits).all():
-            raise ValueError("Expected one finite score per native patch")
-        retained = []
-        for kind, capacity in enumerate(capacities):
-            pool = torch.where(modes[candidates] == kind)[0]
-            order = logits[pool].argsort(descending=True, stable=True)[:capacity]
-            retained.append(pool[order])
-        # Preserve chronological/native order for exact-score ties at the next step.
-        resident = candidates[torch.cat(retained).sort().values]
+        resident = commit_frame(resident, fresh, modes, capacities, score, time)
         if execution is not None:
             execution.append((read, resident))
     return resident

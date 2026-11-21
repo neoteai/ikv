@@ -52,7 +52,8 @@ def apply_scorer_support(plan, memory, spec):
         stages = [(native[read], native[retained]) for read, retained in frames]
         # The query row supplies the sampled execution set. Earlier action
         # groundings read the visual archive after the real observation commits.
-        for frame, observations in enumerate([*stages, (query_read, query_read)]):
+        query_retained = native[memory["config"]["query_retained"]]
+        for frame, observations in enumerate([*stages, (query_read, query_retained)]):
             for branch, obs in enumerate(observations):
                 stage = 2 * frame + branch
                 support[stage, obs[phase[obs] < stage]] = True
@@ -63,8 +64,17 @@ def apply_scorer_support(plan, memory, spec):
                     raise ValueError("Current action patches exceed action capacity")
                 if room:
                     support[stage, action[-room:]] = True
-        support[target:] = selected
-        plan = dict(clean=support, noisy=support)
+        support[target:, query_retained] = True
+        action_history = torch.where(selected & (kind == 1))[0]
+        support[target, action_history] = True
+        action_count = (clean & (kind == 1) & (phase == target+1)).sum().item()
+        action_room = budgets[1] - action_count
+        if action_room < 0:
+            raise ValueError("Current action patches exceed action capacity")
+        if action_room:
+            support[target+1, action_history[-action_room:]] = True
+        memory["config"]["scorer_selected_indices"] = selected.nonzero().flatten().detach().cpu().tolist()
+        return dict(clean=support, noisy=support)
     result = dict(plan, noisy=plan["noisy"].clone())
     result["noisy"][target:] = selected
     memory["config"]["scorer_selected_indices"] = selected.nonzero().flatten().detach().cpu().tolist()
