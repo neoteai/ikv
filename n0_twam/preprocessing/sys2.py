@@ -156,7 +156,7 @@ class Sys2Client:
             return output
         return validate_scores(output, candidates)
 
-    def __call__(self, data, rows, next_uid):
+    def __call__(self, data, rows, next_uid, *, current_time=None):
         """Archive callback: send all archived real rows plus protected incoming rows."""
         candidates = []
         for source, incoming in ((data, False), (rows, True)):
@@ -178,7 +178,7 @@ class Sys2Client:
                 candidates.append(item)
         if not candidates:
             return torch.zeros(len(data["kind"]))
-        scores = self.score(candidates, max(c["time"] for c in candidates))
+        scores = self.score(candidates, max(c["time"] for c in candidates) if current_time is None else current_time)
         self.last_scores = scores
         return torch.tensor([scores[str(int(uid))] if int(kind) != 1 else 0.
                              for uid, kind in zip(data["token_uid"], data["kind"])])

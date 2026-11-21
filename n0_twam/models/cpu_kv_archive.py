@@ -62,37 +62,42 @@ class CPUKVArchive:
         self.stats["resident_bytes"] += size
         self.stats["d2h_bytes"] += size
         if self.config.archive_overflow == "ranked":
-            self._evict_history(policy.sys2_scorer.last_scores)
+            union = self._cat(self.records)
+            policy.sys2_scorer(union, {"kind": union["kind"][:0]}, policy.next_uid)
+            self._evict_history(policy.sys2_scorer.last_scores, policy.budgets)
         else:
             self._spill()
 
-    def _evict_history(self, scores):
+    def _evict_history(self, scores, budgets):
         excess = self.stats["resident_bytes"] - self.config.archive_max_bytes
-        if excess <= 0:
-            return
-        newest = max(record["metadata"]["world_time_id"].max().item() for record in self.records)
         candidates = []
+        counts = [0, 0, 0]
         for idx, record in enumerate(self.records):
             meta = record["metadata"]
             size = record["size"] // len(meta["token_uid"])
-            for row, (uid, time) in enumerate(zip(meta["token_uid"].tolist(), meta["world_time_id"].tolist())):
-                if time < newest:
-                    candidates.append((scores[str(uid)], time, uid, idx, row, size))
+            for row, (uid, kind) in enumerate(zip(meta["token_uid"].tolist(), meta["kind"].tolist())):
+                counts[kind] += 1
+                candidates.append((scores[str(uid)], -uid, kind, idx, row, size))
         removed = {}
-        for _, _, _, idx, row, size in sorted(candidates):
-            removed.setdefault(idx, []).append(row)
-            excess -= size
+        ranked = sorted(candidates)
+        for _, _, kind, idx, row, size in ranked:
+            if counts[kind] > budgets[kind]:
+                removed.setdefault(idx, set()).add(row)
+                counts[kind] -= 1
+                excess -= size
+        for _, _, _, idx, row, size in ranked:
             if excess <= 0:
                 break
-        if excess > 0:
-            raise MemoryError("Archive capacity must accommodate the current observation")
+            if row not in removed.get(idx, ()):
+                removed.setdefault(idx, set()).add(row)
+                excess -= size
         retained = []
         for idx, record in enumerate(self.records):
             if idx not in removed:
                 retained.append(record)
                 continue
             keep = torch.ones(len(record["metadata"]["token_uid"]), dtype=torch.bool)
-            keep[removed[idx]] = False
+            keep[list(removed[idx])] = False
             if keep.any():
                 kv = {layer: tuple(t[:, keep] for t in pair) for layer, pair in record["kv"].items()}
                 semantic = record["semantic"]
@@ -138,7 +143,7 @@ class CPUKVArchive:
 
     def select(self, policy, rows):
         if not self.records:
-            if policy.config.score_backend in ("parallel", "qwen_sys2"):
+            if policy.config.score_backend == "qwen_sys2":
                 empty = {name: value[:0].cpu() for name,value in policy.data.items()}
                 policy.sys2_scorer(empty, rows, policy.next_uid)
             return None, torch.empty(0, dtype=torch.long)
@@ -154,7 +159,11 @@ class CPUKVArchive:
         scorer.tactile_scorer = None
         anchor, reference = policy.anchor_for(rows)
         if policy.config.score_backend in ("parallel", "qwen_sys2"):
-            scores = policy.sys2_scorer(data, rows, policy.next_uid).float()
+            if policy.config.score_backend == "parallel":
+                scores = policy.sys2_scorer(data, {"kind": rows["kind"][:0]}, policy.next_uid,
+                                            current_time=float(rows["world_time_id"].max())).float()
+            else:
+                scores = policy.sys2_scorer(data, rows, policy.next_uid).float()
             if scores.shape != data["kind"].shape or not torch.isfinite(scores).all():
                 raise ValueError("Sys2 archive score shape or values invalid")
             data["sys2_score"] = scores.clone()
@@ -167,8 +176,9 @@ class CPUKVArchive:
             if available < 0:
                 raise ValueError("incoming modality exceeds GPU budget")
             ids = (data["kind"] == kind).nonzero().flatten()
-            order = torch.argsort(data["token_uid"][ids], descending=True, stable=True)
-            order = order[torch.argsort(data["world_time_id"][ids[order]], descending=True, stable=True)]
+            order = torch.argsort(data["token_uid"][ids], descending=policy.config.score_backend != "parallel", stable=True)
+            if policy.config.score_backend != "parallel":
+                order = order[torch.argsort(data["world_time_id"][ids[order]], descending=True, stable=True)]
             order = order[torch.argsort(scores[ids[order]], descending=True, stable=True)]
             selected.append(ids[order[:available]])
         return data, torch.cat(selected)
