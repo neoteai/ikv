@@ -5,6 +5,14 @@
  # Copyright 2024-2025 The Robbyant Team Authors. All rights reserved.
  import math
  from copy import deepcopy
+@@ -79,6 +80,7 @@ class FlexAttnFunc(nn.Module):
+         block_mask = FlexAttnFunc.cross_attention_mask if self.is_cross else FlexAttnFunc.attention_mask
+
+         x_out = FlexAttnFunc.flex_attn(q_varlen, k_varlen, v_varlen, block_mask=block_mask, kernel_options = {
++                                                    "num_stages": 1,
+                                                     "BLOCK_M": 64,
+                                                     "BLOCK_N": 64,
+                                                     "BLOCK_M1": 32,
 @@ -440,7 +441,10 @@
              query = apply_rotary_emb(query, rotary_emb)
              key = apply_rotary_emb(key, rotary_emb)
