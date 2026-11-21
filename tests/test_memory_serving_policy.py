@@ -161,7 +161,7 @@ def test_fm_archive_trace_matches_streamed_layer_keys_and_values():
     online = tiny_model(False).mot
     packed = deepcopy(online)
     policy = FrozenMemoryRetention("cpu", lambda n, cells, t: -torch.tensor(cells).float(),
-                                   (2, 22), observed_prefix=lambda: 4)
+                                   (3, 21), observed_prefix=lambda: 4)
     online.retention_policies["test"] = policy
     # Four video/action frames, two RGB patches and one action position per frame.
     video = 2*torch.arange(4).repeat_interleave(2)
@@ -172,15 +172,15 @@ def test_fm_archive_trace_matches_streamed_layer_keys_and_values():
     layout = dict(seq=torch.zeros_like(phase), phase=phase, clean=clean, kind=kind)
     trace = []
     times = torch.arange(3).repeat_interleave(2)
-    replay_history(times, torch.zeros_like(times), 2, [2,0], lambda ids,t: -ids.float(), trace)
-    spec = dict(target_phase=6, video_scores=torch.tensor([0,0,0,0,1,1,0,0]), budgets=[2,22,0])
+    replay_history(times, torch.zeros_like(times), 2, [3,0], lambda ids,t: -ids.float(), trace)
+    spec = dict(target_phase=6, video_scores=torch.tensor([1,0,0,0,1,1,0,0]), budgets=[3,21,0])
     memory = dict(layout=layout, splits=[8,8,4,4,0,0,0], rows=dict(world_time_id=phase.float()/2),
                   config=dict(capacity=24, compact_attention=True, scorer_query=spec, archive_execution=trace,
-                              query_retained=torch.tensor([0,1]), target_history=torch.empty(0,dtype=torch.long)))
+                              query_retained=torch.tensor([0,1,2]), target_history=torch.tensor([0])))
     from n0_twam.models.scorer_support import apply_scorer_support
     support = apply_scorer_support(None, memory, spec)["noisy"]
     assert support[5, 8:10].all()  # Grounded action sees the committed archive.
-    assert not support[6:, 8:16].any()  # Incoming target occupies both RGB slots.
+    assert support[6:, 8:16].sum(dim=1).tolist() == [1, 1]  # Two slots reserved.
     hidden = torch.randn(1,24,4)
     text = torch.randn(1,3,4)
     ts, emb = torch.randn(1,24,6,4), torch.randn(1,24,4)
@@ -188,7 +188,7 @@ def test_fm_archive_trace_matches_streamed_layer_keys_and_values():
     reference = []
     for attention in packed.shared_attn:
         attention.register_forward_pre_hook(lambda module,args: reference.append((args[1],args[2])))
-    packed_output = run_ikv_masked_training(packed, hidden, text, ts, emb, rope, memory)
+    run_ikv_masked_training(packed, hidden, text, ts, emb, rope, memory)
     assert len(reference) == 2
     streamed = []
     for attention in online.shared_attn:
@@ -214,31 +214,31 @@ def test_fm_archive_trace_matches_streamed_layer_keys_and_values():
                 torch.testing.assert_close(cache[name][:,cache["mask"]], values[:,address],
                                            rtol=2e-5, atol=3e-6)
 
-    # The first denoising pass consumes exactly the history left after reserving
-    # its incoming patches, including the action history from prior frames.
-    idx = torch.where(~clean & (phase == 6))[0]
-    n = len(idx)
-    streamed.clear()
-    metadata = {k: v[:n] for k, v in rows(3, 1, False).items()}
-    prediction = online(hidden[:, idx], text, ts[:, idx], emb[:, idx], rope[:, idx],
-                        [("video", 0, n), ("action", n, n), ("tactile", n, n)],
-                        cache_name="test", update_cache=0, cache_metadata=metadata)
-    torch.testing.assert_close(prediction, packed_output[:, idx], rtol=2e-5, atol=3e-6)
-    for actual, expected in zip(streamed, reference, strict=True):
-        for a, b in zip(actual, expected, strict=True):
-            torch.testing.assert_close(a, b[:, idx], rtol=2e-5, atol=3e-6)
+    from n0_twam.utils.scheduler import FlowMatchScheduler
 
-    online(hidden[:, idx], text, ts[:, idx], emb[:, idx], rope[:, idx],
-           [("video", 0, n), ("action", n, n), ("tactile", n, n)],
-           cache_name="test", update_cache=1, cache_metadata=metadata)
-    idx = torch.where(~clean & (phase == 7))[0]
-    n = len(idx)
-    streamed.clear()
-    metadata = {k: v[:n] for k, v in rows(3, 1, True).items()}
-    prediction = online(hidden[:, idx], text, ts[:, idx], emb[:, idx], rope[:, idx],
-                        [("video", 0, 0), ("action", 0, n), ("tactile", n, n)],
-                        cache_name="test", update_cache=0, cache_metadata=metadata)
-    torch.testing.assert_close(prediction, packed_output[:, idx], rtol=2e-5, atol=3e-6)
-    for actual, expected in zip(streamed, reference, strict=True):
-        for a, b in zip(actual, expected, strict=True):
-            torch.testing.assert_close(a, b[:, idx], rtol=2e-5, atol=3e-6)
+    scheduler = FlowMatchScheduler(num_inference_steps=4)
+    packed_state = hidden.clone()
+    for stage in (6, 7):
+        action_stage = stage == 7
+        idx = torch.where(~clean & (phase == stage))[0]
+        n = len(idx)
+        metadata = {k: v[:n] for k, v in rows(3, 1, action_stage).items()}
+        split = 0 if action_stage else n
+        slices = [("video", 0, split), ("action", split, n), ("tactile", n, n)]
+        online_state = hidden[:, idx].clone()
+        for step, time in enumerate([*scheduler.timesteps, torch.tensor(0.)]):
+            final = step == len(scheduler.timesteps)
+            ts[:, idx] = time / scheduler.num_train_timesteps
+            reference.clear()
+            streamed.clear()
+            expected = run_ikv_masked_training(packed, packed_state, text, ts, emb, rope, memory)[:, idx]
+            actual = online(online_state, text, ts[:, idx], emb[:, idx], rope[:, idx], slices,
+                            cache_name="test", update_cache=int(final), cache_metadata=metadata)
+            torch.testing.assert_close(actual, expected, rtol=2e-5, atol=3e-6)
+            for live, batch in zip(streamed, reference, strict=True):
+                for kv, packed_kv in zip(live, batch, strict=True):
+                    torch.testing.assert_close(kv, packed_kv[:, idx], rtol=2e-5, atol=3e-6)
+            if not final:
+                online_state = scheduler.step(actual, time, online_state)
+                packed_state[:, idx] = scheduler.step(expected, time, packed_state[:, idx])
+            torch.testing.assert_close(online_state, packed_state[:, idx], rtol=2e-5, atol=3e-6)
