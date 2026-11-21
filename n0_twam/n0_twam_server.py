@@ -1100,7 +1100,9 @@ class TWAM_Server:
         """
         state_snapshot = self._snapshot_grounding_state()
         transformer = getattr(self, 'transformer', None)
-        transaction_factory = getattr(transformer, 'cache_transaction', None)
+        transaction_factory = getattr(transformer, 'prediction_transaction', None)
+        if transaction_factory is None:
+            transaction_factory = getattr(transformer, 'cache_transaction', None)
         cache_transaction = (
             transaction_factory(self.cache_name)
             if callable(transaction_factory) else nullcontext()

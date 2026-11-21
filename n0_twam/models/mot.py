@@ -908,7 +908,7 @@ class MoTBackbone(nn.Module):
             del self._active_cache_transactions[cache_name]
 
     @contextmanager
-    def cache_transaction(self, cache_name):
+    def cache_transaction(self, cache_name, *, temporary=False):
         """Atomically commit every cache append performed inside the context."""
 
         transaction = self.begin_cache_transaction(cache_name)
@@ -918,7 +918,10 @@ class MoTBackbone(nn.Module):
             self.rollback_cache_transaction(transaction)
             raise
         else:
-            self.commit_cache_transaction(transaction)
+            if temporary:
+                self.rollback_cache_transaction(transaction)
+            else:
+                self.commit_cache_transaction(transaction)
 
     # ───────────────────────── mask wiring ─────────────────────────
     def set_masks(self, self_block_mask=None, dense_self_mask=None, cross_masks=None,
@@ -1342,6 +1345,10 @@ class WanMoTTransformer3DModel(WanTransformer3DModel):
         """Return a context that groups multiple model calls into one KV commit."""
 
         return self.mot.cache_transaction(cache_name)
+
+    def prediction_transaction(self, cache_name):
+        policy = self.mot.retention_policies.get(cache_name)
+        return self.mot.cache_transaction(cache_name, temporary=hasattr(policy, "retain_observed"))
 
     def forward(
         self,

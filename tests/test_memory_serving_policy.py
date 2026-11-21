@@ -115,3 +115,35 @@ def test_post_grounding_can_restore_previously_unread_kv_in_all_layers():
         assert ids.sort().values.tolist() == list(range(0, 768, 2))
         torch.testing.assert_close(cache["k"][0,cache["mask"],0], ids.float()+layer)
         torch.testing.assert_close(cache["v"][0,cache["mask"],0], ids.float()+10+layer)
+
+
+@torch.no_grad()
+def test_prediction_pair_restores_grounded_native_layers():
+    from test_global_kv_retention import tiny_model, model_input, cache_snapshot, assert_cache_equal
+
+    model = tiny_model()
+    policy = FrozenMemoryRetention("cpu", lambda n, cells: torch.tensor(cells).float(),
+                                   (4, 20), observed_prefix=lambda: 1)
+    model.mot.retention_policies["test"] = policy
+
+    def forward(time, update, action=False):
+        sample = model_input(time, action)
+        sample["rgb_only"] = True
+        del sample["tactile_global_latent"], sample["tactile_sensor_ids"]
+        if action:
+            sample["grid_id"][0, 0] += torch.arange(1, 3)/13
+        else:
+            sample["grid_id"][0, 2] = torch.arange(4)
+        model(sample, update_cache=update, cache_name="test", action_mode=action)
+
+    forward(0, 2)
+    before = cache_snapshot(model)
+    state = policy.snapshot()
+    with model.prediction_transaction("test"):
+        forward(1, 0)
+        forward(1, 1)
+        assert cache_snapshot(model)[0]["is_pred"].any()
+        forward(1, 0, action=True)
+        forward(1, 1, action=True)
+    assert_cache_equal(before, cache_snapshot(model))
+    torch.testing.assert_close(state, policy.snapshot(), rtol=0, atol=0)
