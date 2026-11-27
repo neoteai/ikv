@@ -56,6 +56,49 @@ python -m training.parallel_scorer.train_rl --config "$GRPO_CONFIG"
 
 The recipe calibrates video, action and tactile loss scales on FIFO selections from training queries, using up to eight queries per task and four noise draws per query. During each of 650 updates, four ordered selections per query share the target, noise and budgets. Each channel contributes one third of the normalized flow-matching reward. Query sensitivity weights the clipped policy objective; the centered-logit SFT anchor uses a uniform query average. For multiple GPUs, launch the same module under `torchrun`, with one executor and scorer replica per rank.
 
+### Dynamic trajectory query times
+
+The default `query_sampling.mode: fixed` preserves existing query manifests.
+For a fresh query on each visit to an episode, prepare a **new** manifest:
+
+```bash
+python -m training.parallel_scorer.prepare_neosim_rl \
+  --sft-root "$SFT_BANK_ROOT" --n0-root "$N0_TASK_ROOT" \
+  --output manifests-rl-dynamic --query-sampling uniform_trajectory
+```
+
+Point `manifest` and `held_out_manifest` at the new train/validation files and set:
+
+```yaml
+query_sampling:
+  mode: uniform_trajectory
+  min_history_frames: 8
+```
+
+There is one record and one full expert batch per episode. Each visit samples a
+new target anchor index uniformly from `[min_history_frames, number_of_anchors)`.
+The query time is the immediately preceding anchor; its complete causal history
+is retained, and the next anchor is the FM target. Sampling is uniform over valid
+latent anchors, not arbitrary raw video frames or continuous time. This query-time
+sampling is separate from the existing random FM noise/time sampling. All four
+GRPO candidates still share the same query, target, noise and modality budgets.
+Repeated query times are allowed; a seed and rank reproduce the sampling stream.
+The existing episode shuffle and distributed remainder handling remain unchanged.
+
+Calibration also samples dynamic query times from training episodes. Per-query
+metrics include `episode_id`, `query_frame`, and `target_raw_frame`. Video maps are
+rebuilt in frame/row/camera/column order; tactile maps remain sensor-major with
+aligned 2x2 scorer cells. Future target features never enter the scorer packet.
+
+Dynamic manifests require feature coverage at **every historical latent anchor**
+through the end of the trajectory. Annotation-limited SFT caches may lack this
+coverage: complete those banks first using the same encoder contract. Preparation
+and training reject incomplete banks and duplicate episodes rather than falling
+back to a truncated prefix or overweighting episodes with more annotations.
+`DATA_READY.json` is written only after preparation completes. Keep the same
+held-out episode split. This option changes GRPO scorer training; it does not
+change the Stage 3 executor loader or an already running job.
+
 ## Executor adaptation and serving
 
 Use the trained GRPO scorer with the [Stage 3 executor training command](../../docs/IKV_POST_TRAINING.md#stage-3-executor-adaptation). Serving requires the same scorer weights, encoder revision, sensor IDs and native budgets as the executor checkpoint. Set `STEP_SECONDS` to the seconds per executor world-time step.

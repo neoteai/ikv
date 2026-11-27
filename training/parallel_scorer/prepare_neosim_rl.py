@@ -11,24 +11,7 @@ def file_digest(path):
     return digest.hexdigest()
 
 
-def prefix_batch(batch, frames):
-    """Clip only temporal axes; preserve task, sensor and reference embeddings."""
-    static_fields = {
-        "text_emb",
-        "task_reference_dino",
-        "tactile_sensor_ids",
-        "tactile_cond_drop",
-    }
-    result = {}
-    for name, value in batch.items():
-        if name in ("latents", "actions", "actions_mask"):
-            value = value[:, :frames]
-        elif name in ("tactile_global_latent", "tactile_local_latent"):
-            value = value[:, :, :frames]
-        elif name not in static_fields:
-            value = value[:frames]
-        result[name] = value.contiguous().unsqueeze(0)
-    return result
+from .query_sampling import prefix_batch, validate_trajectory
 
 
 def main():
@@ -38,7 +21,11 @@ def main():
     parser.add_argument("--output", required=True)
     parser.add_argument("--sft-root", required=True)
     parser.add_argument("--n0-root", required=True)
+    parser.add_argument("--query-sampling", choices=("fixed", "uniform_trajectory"), default="fixed")
+    parser.add_argument("--min-history-frames", type=int, default=8)
     args = parser.parse_args()
+    if args.min_history_frames < 2:
+        parser.error("--min-history-frames must be >= 2")
     from n0_twam.dataset.lerobot_latent_dataset import LatentLeRobotDataset
     output = pathlib.Path(args.output).resolve()
     bank_root = pathlib.Path(args.sft_root)
@@ -109,15 +96,21 @@ def main():
         source = np.load(root / "frame_ids.npy")
         views = [v["view"] for v in e["views"]]
         view_count = len(views)
-        candidates = [j for j in range(8, frame_count) if anchors[j - 1] in source]
-        if not candidates:
+        candidates = [j for j in range(args.min_history_frames, frame_count) if anchors[j - 1] in source]
+        if not candidates and args.query_sampling == "fixed":
             continue
-        queries = sorted(
-            set(
-                candidates[round(f * (len(candidates) - 1))]
-                for f in (0.0, 0.33, 0.67, 1.0)
-            )
-        )
+        if args.query_sampling == "uniform_trajectory":
+            if frame_count <= args.min_history_frames:
+                raise ValueError(f"{e['key']}: trajectory too short for dynamic sampling")
+            queries = [frame_count - 1]
+            # Validate before building maps, so partial SFT banks fail explicitly.
+            validate_trajectory(dict(episode_id=e["key"], trajectory=dict(
+                complete=True, anchors=anchors, video_keys=list(keys), tactile_keys=list(d.used_tactile_keys)),
+                scorer_bank=dict(directory=str(root), views=views,
+                                 modalities=[int("tact" in v.lower()) for v in views])), args.min_history_frames)
+        else:
+            queries = sorted(set(candidates[round(f * (len(candidates) - 1))]
+                                 for f in (0.0, 0.33, 0.67, 1.0)))
         for target in queries:
             q = anchors[target - 1]
             f = target + 1
@@ -187,6 +180,14 @@ def main():
                     hashes=ready["hashes"],
                 ),
             )
+            if args.query_sampling == "uniform_trajectory":
+                row["id"] = e["key"]
+                row["trajectory"] = dict(complete=True, anchors=anchors,
+                    video_keys=list(keys), tactile_keys=list(d.used_tactile_keys))
+                # Maps are rebuilt for the newly sampled query at each visit.
+                for name in ("video_candidate_map", "tactile_candidate_map", "query_frame",
+                             "target_raw_frame", "alignment_provenance"):
+                    row.pop(name)
             records[e["split"]].append(row)
         print(
             json.dumps(

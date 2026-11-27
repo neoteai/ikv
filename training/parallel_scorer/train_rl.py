@@ -10,7 +10,7 @@ from pathlib import Path
 from copy import deepcopy
 import torch
 from .model import load_scorer,save_scorer
-from .data import load_record
+from .query_sampling import load_query, validate_manifest
 from .archive import patch_logits, replay_history, commit_frame
 from .rl import sample_modalities,path_logprob,group_loss,SensitivityWeights
 from training.qwen_scorer.grpo.train import build_reward
@@ -107,9 +107,8 @@ def calibrate_reward(reward, rows, revision, cfg):
     for task in sorted(by_task):
         group = by_task[task]
         for record in rng.sample(group, min(count, len(group))):
+            record, packet, raw = load_query(record, revision, rng, cfg)
             query_ids.append(record["id"])
-            packet = load_record(record, revision)
-            raw = torch.load(record["n0_batch"], map_location="cpu", weights_only=True)
             budgets = rng.choice(cfg["budget_choices"])
             for _ in range(draws):
                 prepared = reward.prepare(raw, rng.randrange(2**31), rng.randrange(1000))
@@ -161,6 +160,7 @@ def main():
     reference=deepcopy(model).eval().requires_grad_(False)
     rows=[json.loads(s) for s in Path(cfg["manifest"]).read_text().splitlines() if s.strip()]
     if not rows:raise ValueError("Empty RL manifest")
+    validate_manifest(rows, cfg)
     if cfg.get("held_out_manifest"):
         from .data import check_disjoint
         held_out=[json.loads(s) for s in Path(cfg["held_out_manifest"]).read_text().splitlines() if s.strip()]
@@ -207,9 +207,8 @@ def main():
             update_start=time.monotonic()
             pending=[];audits=[]
             for r in group:
-                packet=load_record(r,info["encoder_revision"])
+                r,packet,raw=load_query(r,info["encoder_revision"],rng,cfg)
                 budgets=list(rng.choice(cfg["budget_choices"])) # video, action, tactile
-                raw=torch.load(r["n0_batch"],map_location="cpu",weights_only=True)
                 noise_seed,time_index=rng.randrange(2**31),rng.randrange(1000)
                 prepared=reward.prepare(raw,noise_seed,time_index)
                 index,modes,maps=native_domain(packet,r,prepared,reward.trainer.patch_size)
@@ -241,7 +240,8 @@ def main():
                     rewards.append(value);fm.append(detail)
                 pending.append((r,packet,index,modes,paths,old,ref,rewards))
                 has_choice = any(0 < quota < int((modes == m).sum()) for m, quota in enumerate(quotas))
-                audits.append(dict(has_choice=has_choice,budgets=budgets,noise_seed=noise_seed,time_index=time_index,fm=fm,
+                audits.append(dict(episode_id=r["episode_id"], query_frame=r["query_frame"],
+                    target_raw_frame=r["target_raw_frame"],has_choice=has_choice,budgets=budgets,noise_seed=noise_seed,time_index=time_index,fm=fm,
                     unique_sets=len({tuple(sorted(torch.cat(p).tolist())) for p in paths})))
             all_rewards=[item[-1] for item in pending]
             if world>1:

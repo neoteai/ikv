@@ -22,3 +22,9 @@ seed: 42
 sensitivity_ema_decay: 0.95
 sensitivity_weight_min: 0.25
 sensitivity_weight_max: 4.0
+
+# Backward-compatible fixed-query manifests. To sample a new time on every visit,
+# prepare with --query-sampling uniform_trajectory and set the same mode here.
+query_sampling:
+  mode: fixed  # fixed | uniform_trajectory
+  min_history_frames: 8  # includes the current observation, measured in latent anchors
