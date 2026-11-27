@@ -146,7 +146,7 @@ def test_fifo_calibration_averages_tasks_and_draws(tmp_path):
         batch = tmp_path / f"{number}.pt"
         torch.save({"value": number}, batch)
         rows.append(dict(id=str(number), task=str(number), feature_path=str(packet_file),
-                         n0_batch=str(batch), query_frame=2, target_raw_frame=3,
+                         n0_batch=str(batch), fps=1.0, query_frame=2, target_raw_frame=3,
                          alignment_provenance=True, video_candidate_map=[0, 1, 2, -1]))
 
     class Reward:
@@ -208,7 +208,7 @@ def test_stage3_step_updates_executor_with_frozen_scorer():
                   modalities=torch.arange(2).repeat_interleave(8),
                   sensors=torch.arange(2).repeat_interleave(8),
                   xy=torch.rand(16, 2), query_time=1.)
-    record = dict(target_raw_frame=2, query_frame=1, alignment_provenance=True,
+    record = dict(fps=1.0, target_raw_frame=2, query_frame=1, alignment_provenance=True,
                   video_candidate_map=list(range(8)) + [-1]*4,
                   tactile_candidate_map=list(range(8, 16)) + [-1]*4)
     before = {name: param.detach().clone() for name, param in executor.named_parameters()}

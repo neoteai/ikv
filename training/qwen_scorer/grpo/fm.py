@@ -42,7 +42,11 @@ def final_frame_loss_inputs(data, predictions, patch_size):
 
 def executor_query_loss(trainer, model, prepared, video_scores, budgets, tactile_scores=None):
     """Compute differentiable native FM losses on the scorer-selected expert target."""
-    case = deepcopy(prepared)
+    if prepared["ikv_training"].get("lean_archive_inputs", False):
+        from training.parallel_scorer.stage3_inputs import copy_archive_case
+        case = copy_archive_case(prepared)
+    else:
+        case = deepcopy(prepared)
     frames = case["latent_dict"]["targets"].shape[2]
     config = case["ikv_training"]
     if "archive_execution" in config:

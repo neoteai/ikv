@@ -1,44 +1,20 @@
 """Stage 3: executor FM loss conditioned on a frozen parallel scorer."""
+import time
+
 import torch
 
-from training.parallel_scorer.archive import patch_logits, replay_history, commit_frame
-from training.parallel_scorer.train_rl import native_domain, native_scores, partition_observation_slots, target_history
+from training.parallel_scorer.stage3_plans import build_plan, precompute_plans, select_native_history
+from training.parallel_scorer.stage3_inputs import load_executor_batch
 from training.qwen_scorer.grpo.fm import executor_query_loss
-
-
-@torch.no_grad()
-def select_native_history(scorer, packet, index, modes, budgets, execution=None):
-    if scorer.training or any(parameter.requires_grad for parameter in scorer.parameters()):
-        raise ValueError("Stage 3 requires a frozen scorer in evaluation mode")
-    history, fixed, quotas = partition_observation_slots(packet, index, modes,
-                                                         [budgets[0], budgets[2]])
-    history = replay_history(packet["times"][index[:, 0]], modes, packet["query_time"],
-                             [budgets[0], budgets[2]],
-                             lambda ids, t: patch_logits(scorer, packet, index[ids], t), execution)
-    logits = patch_logits(scorer, packet, index[history], packet["query_time"]).cpu()
-    selected = []
-    for modality, quota in enumerate(quotas):
-        pool = history[modes[history] == modality]
-        order = torch.argsort(logits[modes[history] == modality], descending=True, stable=True)
-        selected.append(torch.cat((fixed[modality], pool[order[:quota]])))
-    retained = commit_frame(history, torch.where(packet["times"][index[:, 0]] == packet["query_time"])[0],
-                            modes, [budgets[0], budgets[2]],
-                            lambda ids, t: patch_logits(scorer, packet, index[ids], t), packet["query_time"])
-    return selected, retained
 
 
 def guided_loss(trainer, executor, scorer, packet, record, prepared, budgets):
     if not executor.training:
         raise ValueError("Stage 3 requires an executor in training mode")
-    index, modes, maps = native_domain(packet, record, prepared, trainer.patch_size)
-    execution = []
-    selected, retained = select_native_history(scorer, packet, index, modes, budgets, execution)
-    prepared["ikv_training"]["archive_execution"] = execution
-    prepared["ikv_training"]["query_retained"] = retained
-    _, _, quotas = partition_observation_slots(packet, index, modes, [budgets[0], budgets[2]])
-    prepared["ikv_training"]["target_history"] = target_history(
-        retained, modes, quotas, record, lambda ids, t: patch_logits(scorer, packet, index[ids], t))
-    video, tactile = native_scores(selected, maps)
+    execution, retained, target, video, tactile = build_plan(
+        scorer, packet, record, prepared, budgets, trainer.patch_size)
+    prepared["ikv_training"].update(archive_execution=execution, query_retained=retained,
+                                    target_history=target)
     losses, _ = executor_query_loss(trainer, executor, prepared, video, budgets,
                                     tactile if len(tactile) else None)
     if not losses["total_loss"].requires_grad:
@@ -46,7 +22,7 @@ def guided_loss(trainer, executor, scorer, packet, record, prepared, budgets):
     return losses
 
 
-def run_updates(trainer, scorer, revision, rows, budgets, steps, save_every):
+def run_updates(trainer, scorer, revision, rows, budgets, steps, save_every, *, plans=None):
     from torch.utils.data import DistributedSampler
     from training.parallel_scorer.data import load_record
     config = trainer.config
@@ -57,6 +33,8 @@ def run_updates(trainer, scorer, revision, rows, budgets, steps, save_every):
     stream = iter(sampler)
     trainer.optimizer.zero_grad(set_to_none=True)
     while trainer.step < steps:
+        started = time.monotonic()
+        summed_loss = torch.zeros((), device=trainer.device)
         for _ in range(accumulation):
             try:
                 index = next(stream)
@@ -66,21 +44,45 @@ def run_updates(trainer, scorer, revision, rows, budgets, steps, save_every):
                 stream = iter(sampler)
                 index = next(stream)
             record = rows[index]
-            packet = load_record(record, revision)
-            raw = torch.load(record["n0_batch"], map_location="cpu", weights_only=True)
+            raw = (load_executor_batch(record, trainer.patch_size) if plans is not None else
+                   torch.load(record["n0_batch"], map_location="cpu", weights_only=True))
             prepared = trainer._prepare_input_dict(trainer.convert_input_format(raw))
             prepared["chunk_size"] = 1
             prepared["window_size"] = 2 * prepared["latent_dict"]["targets"].shape[2] + 2
             prepared["ikv_training"].update(execution="masked", compact_attention=False,
                                             sample_capacity=False)
             prepared["ikv_training"].pop("history_cache_key", None)
-            losses = guided_loss(trainer, trainer.transformer, scorer, packet, record, prepared, budgets)
+            if plans is None:
+                packet = load_record(record, revision)
+                losses = guided_loss(trainer, trainer.transformer, scorer, packet, record, prepared, budgets)
+            else:
+                execution, retained, target, video, tactile = plans.plan(index, record, prepared)
+                prepared["ikv_training"].update(
+                    archive_execution=execution, query_retained=retained, target_history=target,
+                    lean_archive_inputs=True,
+                    final_frame_only=not getattr(trainer.transformer, "use_contact_gate", False),
+                )
+                losses, _ = executor_query_loss(trainer, trainer.transformer, prepared, video,
+                                                 budgets, tactile if len(tactile) else None)
+            summed_loss += losses["total_loss"].detach()
             losses["total_loss"].backward()
         torch.nn.utils.clip_grad_norm_(trainer.transformer.parameters(), 2., error_if_nonfinite=True)
         trainer.optimizer.step()
         trainer.lr_scheduler.step()
         trainer.optimizer.zero_grad(set_to_none=True)
         trainer.step += 1
+        torch.distributed.all_reduce(summed_loss)
+        if config.rank == 0:
+            mean_loss = summed_loss.item() / config.world_size
+            elapsed = time.monotonic() - started
+            print(f"optimizer_step={trainer.step} loss={mean_loss:.8f}", flush=True)
+            print(f"timing step={trainer.step} seconds={elapsed:.3f}", flush=True)
+            if config.enable_wandb:
+                trainer.wandb.log({
+                    "optimizer_step": trainer.step,
+                    "loss_metrics/global_avg_total_loss": mean_loss,
+                    "time/optimizer_step_seconds": elapsed,
+                }, step=trainer.step)
         if trainer.step % save_every == 0 or trainer.step == steps:
             trainer.save_checkpoint()
 
@@ -99,6 +101,9 @@ def main():
     parser.add_argument("--budgets", type=int, nargs=3, help="Override the task modality capacities", metavar=("VIDEO", "ACTION", "TACTILE"))
     parser.add_argument("--steps", type=int, default=2000)
     parser.add_argument("--save-every", type=int, default=100)
+    parser.add_argument("--wandb", action="store_true", help="Log optimizer-step loss and time to W&B")
+    parser.add_argument("--reference-path", action="store_true",
+                        help="Replay the frozen scorer per sample and use the full executor sequence")
     args = parser.parse_args()
     if (args.budgets is not None and min(args.budgets) < 0) or min(args.steps, args.save_every) < 1:
         parser.error("Expected nonnegative budgets and positive step counts")
@@ -114,7 +119,7 @@ def main():
         args.budgets = modality_budgets(config)
     config.update(rank=rank, local_rank=local_rank, world_size=world, seed=getattr(config,"seed",42),
                   resume_from=str(args.stage1_checkpoint), save_root=str(args.output), num_steps=args.steps,
-                  enable_wandb=False, tactile_cfg_prob=0., save_training_state=False)
+                  enable_wandb=args.wandb, tactile_cfg_prob=0., save_training_state=False)
     config.kv_retention = dict(config.kv_retention, video_capacity=args.budgets[0],
                                action_capacity=args.budgets[1], tactile_capacity=args.budgets[2])
     config.ikv_train_capacity = sum(args.budgets)
@@ -136,8 +141,19 @@ def main():
     torch.manual_seed(config.seed + rank)
     scorer, info = load_scorer(args.scorer, trainer.device)
     scorer.eval().requires_grad_(False)
-    run_updates(trainer, scorer, info["encoder_revision"], records(args.manifest),
-                args.budgets, args.steps, args.save_every)
+    revision = info["encoder_revision"]
+    del info  # The checkpoint also contains a copy of the weights.
+    rows = records(args.manifest)
+    plans = None
+    if not args.reference_path:
+        plans = precompute_plans(scorer, revision, args.budgets, trainer.patch_size, rows)
+        del scorer
+        scorer = None
+        torch.cuda.empty_cache()
+    run_updates(trainer, scorer, revision, rows, args.budgets, args.steps, args.save_every,
+                plans=plans)
+    if config.enable_wandb and rank == 0:
+        trainer.wandb.finish()
 
 
 if __name__ == "__main__":

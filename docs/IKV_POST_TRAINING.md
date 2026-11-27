@@ -65,3 +65,26 @@ torchrun --standalone --nproc-per-node=1 -m training.executor_guided \
 The trainer reads the task’s modality capacities by default. Use `--budgets VIDEO ACTION TACTILE` for an explicit override. The NeoSim-MEM examples use 24 frames of observation capacity, including the current frame. Each RGB view contributes 1,536 slots and each tactile sensor contributes 384 slots. For the single-arm tasks the video/action/tactile budgets are `3072 512 768`; for the dual-arm tasks they are `4608 512 1536`. The example runs 2,000 optimizer updates. Each checkpoint contains
 the adapted transformer and records the scorer digest and budgets in
 `train_meta.json`. Use the same scorer and budgets for inference.
+
+### Stage 3 training performance
+
+The executor trainer precomputes the frozen scorer's read and commit decisions
+for each training query. It retains CPU selection plans and releases the scorer
+before optimizer updates. Each update still samples fresh flow times and noise.
+Keep the checkpoint, manifest and feature banks fixed for the run. A new run
+rebuilds plans from its own inputs.
+
+On a single node with sufficient shared memory, workers divide the planning
+pass across GPUs and map the resulting plans from shared CPU storage. On hosts
+without shared temporary storage each rank can prepare its own copy. Startup
+time and host memory therefore depend on the size and length of the manifest.
+
+Stage 3 consumes the scorer's selection trace for attention. The optimized
+executor evaluates the clean history and the noisy target tokens needed for
+the final-frame loss. It checks that every retained query can still read all
+its keys. With a contact gate enabled the executor keeps the full sequence.
+Pass `--reference-path` to replay the scorer for each query and use the full
+sequence, including for comparisons against earlier runs. The trainer prints
+the global mean loss and wall time at each optimizer update. Pass `--wandb`
+to log both at their optimizer step. Set `WANDB_PROJECT`, `WANDB_TEAM_NAME`
+and `WANDB_RUN_NAME` to select the project, team and run name.

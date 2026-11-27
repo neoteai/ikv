@@ -442,6 +442,31 @@ def _preserve_parent_full_blocks(mask):
         BLOCK_SIZE=64, mask_mod=mask.mask_mod, seq_lengths=mask.seq_lengths,
     )
 
+@torch.no_grad()
+def _final_frame_groups(layout, groups, target_phase):
+    """Keep historical clean and target noisy tokens for final-frame FM.
+
+    Same-phase attention groups are atomic. Every retained group's keys must
+    remain reachable after reindexing, including the temporary noisy video
+    read by the target action. Original token order is preserved.
+    """
+    is_target = layout["phase"] >= target_phase
+    live = (layout["seq"] >= 0) & (layout["clean"] != is_target)
+    ids = torch.where(live)[0]
+    reverse = torch.full_like(layout["seq"], -1, dtype=torch.long)
+    reverse[ids] = torch.arange(len(ids), device=ids.device)
+    counts = torch.stack([live[q].sum() for q, _ in groups]).tolist()
+    reduced = []
+    for (query, keys), count in zip(groups, counts):
+        if count:
+            if count != query.numel():
+                raise ValueError("Final-frame pruning would split an attention group")
+            reduced.append((reverse[query], reverse[keys]))
+    if not reduced or (torch.cat([keys for _, keys in reduced]) < 0).any():
+        raise ValueError("Final-frame pruning would remove reachable attention keys")
+    return ids, reduced
+
+
 def run_ikv_masked_training(mot, hidden, text, timestep, temb, rope, memory):
     """Use the normal one-pass MoT backward with IKV-derived visibility."""
     from .model import FlexAttnFunc
@@ -481,11 +506,26 @@ def run_ikv_masked_training(mot, hidden, text, timestep, temb, rope, memory):
     splits = memory["splits"]
     video = splits[0] + splits[1]
     action = splits[2] + splits[3]
+    ids = None
+    if memory["config"].get("final_frame_only", False):
+        if compact_groups is None or "archive_execution" not in memory["config"]:
+            raise ValueError("Final-frame pruning requires compact scored archive attention")
+        ids, compact_groups = _final_frame_groups(
+            layout, compact_groups, memory["config"]["scorer_query"]["target_phase"])
+        video, end_action = torch.searchsorted(
+            ids, ids.new_tensor([video, video + action])).tolist()
+        action = end_action - video
+        length = ids.numel()
     slices = [("video", 0, video), ("action", video, video + action),
               ("tactile", video + action, length)]
     mot.set_masks(self_block_mask=block_mask, dense_self_mask=dense_mask,
                   compact_self_groups=compact_groups,
                   compact_max_packed_keys=int(memory["config"].get("compact_max_packed_keys", 65536)),
                   cross_masks={})
+    if ids is not None:
+        result = mot(hidden.index_select(1, ids), text, timestep.index_select(1, ids),
+                     temb.index_select(1, ids) if temb is not None else None,
+                     rope.index_select(1, ids), slices)
+        return torch.zeros_like(hidden).index_copy(1, ids, result)
     result = mot(hidden, text, timestep, temb, rope, slices)
     return result.masked_fill(~valid[None, :, None], 0)
