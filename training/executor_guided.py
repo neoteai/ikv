@@ -82,7 +82,7 @@ def run_updates(trainer, scorer, revision, rows, budgets, steps, save_every, *, 
                     "optimizer_step": trainer.step,
                     "loss_metrics/global_avg_total_loss": mean_loss,
                     "time/optimizer_step_seconds": elapsed,
-                }, step=trainer.step)
+                }, step=trainer.step, commit=True)
         if trainer.step % save_every == 0 or trainer.step == steps:
             trainer.save_checkpoint()
 
@@ -154,6 +154,8 @@ def main():
                 plans=plans)
     if config.enable_wandb and rank == 0:
         trainer.wandb.finish()
+    if torch.distributed.is_initialized():
+        torch.distributed.destroy_process_group()
 
 
 if __name__ == "__main__":
