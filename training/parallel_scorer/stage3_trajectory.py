@@ -23,7 +23,7 @@ def validate_trajectory_records(rows):
 
 
 @torch.no_grad()
-def build_trajectory_plan(scorer, packet, record, prepared, budgets, patch_size):
+def build_trajectory_plan(scorer, packet, record, prepared, budgets, patch_size, *, chunks=None):
     if scorer.training or any(p.requires_grad for p in scorer.parameters()):
         raise ValueError("Trajectory plans require a frozen scorer in evaluation mode")
     batch, _, frames, height, width = prepared["latent_dict"]["targets"].shape
@@ -51,9 +51,12 @@ def build_trajectory_plan(scorer, packet, record, prepared, budgets, patch_size)
     if not torch.isfinite(expected).all() or anchors[-1] > packet["query_time"]:
         raise ValueError("Missing causal scorer features for full trajectory")
     plans = {}
-    # Trainer samples temporal chunks of one to four frames in Stage 1.
-    # Precompute the same four layouts while the scorer is resident.
-    for chunk in range(1, 5):
+    # Fixed-capacity runs may precompute all four layouts. Random-capacity
+    # runs replay only the sampled layout with the actual sampled budgets.
+    chunks = tuple(range(1, 5) if chunks is None else chunks)
+    if not chunks or any(type(c) is not int or c not in range(1, 5) for c in chunks):
+        raise ValueError("Trajectory chunks must be integers from one through four")
+    for chunk in chunks:
         group_end = ((torch.arange(frames) // chunk + 1) * chunk - 1).clamp_max(frames - 1)
         groups = [anchors[group_end].repeat_interleave(per_frame)]
         if tactile is not None:
@@ -63,6 +66,21 @@ def build_trajectory_plan(scorer, packet, record, prepared, budgets, patch_size)
                        lambda ids, t: patch_logits(scorer, packet, index[ids], t), execution)
         plans[chunk] = execution
     return plans
+
+
+def sample_trajectory_budgets(prepared, maximum_budgets, device):
+    """Use the native Stage 1 draw and modality allocation once per trajectory."""
+    from n0_twam.models.ikv_training import sample_ikv_capacity
+    from n0_twam.models.global_kv_retention import RetentionConfig
+    config = prepared["ikv_training"]
+    config.update(capacity=sum(maximum_budgets), sample_capacity=True)
+    config["retention"] = dict(config.get("retention", {}), **dict(zip(
+        ("video_capacity", "action_capacity", "tactile_capacity"), maximum_budgets)))
+    retention = RetentionConfig(**config["retention"])
+    if retention.version != 2:
+        raise ValueError("Trajectory scorer capacity sampling requires v2 retention")
+    _, sampled = sample_ikv_capacity({"config": config}, device, retention)
+    return [sampled.video_capacity, sampled.action_capacity, sampled.tactile_capacity]
 
 
 def trajectory_loss(trainer, model, prepared, plans, budgets):

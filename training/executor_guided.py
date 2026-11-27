@@ -4,10 +4,10 @@ import time
 import torch
 
 from training.parallel_scorer.stage3_plans import build_plan, precompute_plans, select_native_history
-from training.parallel_scorer.stage3_inputs import load_executor_batch
+from training.parallel_scorer.stage3_inputs import load_executor_batch, load_scorer_inputs
 from training.qwen_scorer.grpo.fm import executor_query_loss
 from training.parallel_scorer.stage3_trajectory import (
-    build_trajectory_plan, trajectory_loss, validate_trajectory_records,
+    build_trajectory_plan, trajectory_loss, validate_trajectory_records, sample_trajectory_budgets,
 )
 
 
@@ -38,6 +38,7 @@ def run_updates(trainer, scorer, revision, rows, budgets, steps, save_every, *, 
     while trainer.step < steps:
         started = time.monotonic()
         summed_loss = torch.zeros((), device=trainer.device)
+        sampled_capacities = []
         for micro_step in range(accumulation):
             try:
                 index = next(stream)
@@ -47,7 +48,7 @@ def run_updates(trainer, scorer, revision, rows, budgets, steps, save_every, *, 
                 stream = iter(sampler)
                 index = next(stream)
             record = rows[index]
-            raw = (load_executor_batch(record, trainer.patch_size) if plans is not None else
+            raw = (load_executor_batch(record, trainer.patch_size) if plans is not None or record.get("supervision") == "trajectory" else
                    torch.load(record["n0_batch"], map_location="cpu", weights_only=True))
             prepared = trainer._prepare_input_dict(trainer.convert_input_format(raw))
             prepared["ikv_training"].pop("history_cache_key", None)
@@ -55,10 +56,17 @@ def run_updates(trainer, scorer, revision, rows, budgets, steps, save_every, *, 
                 if hasattr(trainer.transformer, "set_requires_gradient_sync"):
                     # Match Stage 1: keep accumulated gradients sharded on every micro-batch.
                     trainer.transformer.set_requires_gradient_sync(True)
+                current_budgets = budgets
+                if getattr(config, "stage3_capacity_sampling", "fixed") == "stage1":
+                    if plans is not None:
+                        raise ValueError("Random capacities cannot reuse fixed-capacity eviction plans")
+                    current_budgets = sample_trajectory_budgets(prepared, budgets, trainer.device)
                 plan = (plans.plan(index, record, prepared) if plans is not None else
-                        build_trajectory_plan(scorer, load_record(record, revision), record,
-                                              prepared, budgets, trainer.patch_size))
-                losses = trajectory_loss(trainer, trainer.transformer, prepared, plan, budgets)
+                        build_trajectory_plan(scorer, load_scorer_inputs(record, revision), record,
+                                              prepared, current_budgets, trainer.patch_size,
+                                              chunks=(prepared["chunk_size"],)))
+                sampled_capacities.append(sum(current_budgets))
+                losses = trajectory_loss(trainer, trainer.transformer, prepared, plan, current_budgets)
             else:
                 prepared["chunk_size"] = 1
                 prepared["window_size"] = 2 * prepared["latent_dict"]["targets"].shape[2] + 2
@@ -84,13 +92,26 @@ def run_updates(trainer, scorer, revision, rows, budgets, steps, save_every, *, 
         trainer.optimizer.zero_grad(set_to_none=True)
         trainer.step += 1
         torch.distributed.all_reduce(summed_loss)
+        capacity_metrics = {}
+        if sampled_capacities:
+            capacity_stats = torch.tensor([sum(sampled_capacities) / accumulation,
+                                           min(sampled_capacities), max(sampled_capacities)],
+                                          device=trainer.device, dtype=torch.float32)
+            torch.distributed.all_reduce(capacity_stats[:1])
+            torch.distributed.all_reduce(capacity_stats[1:2], op=torch.distributed.ReduceOp.MIN)
+            torch.distributed.all_reduce(capacity_stats[2:], op=torch.distributed.ReduceOp.MAX)
+            capacity_metrics = dict(zip(("ikv/capacity_mean", "ikv/capacity_min", "ikv/capacity_max"),
+                (capacity_stats[0].item() / config.world_size, capacity_stats[1].item(), capacity_stats[2].item())))
         if config.rank == 0:
             mean_loss = summed_loss.item() / config.world_size
             elapsed = time.monotonic() - started
             print(f"optimizer_step={trainer.step} loss={mean_loss:.8f}", flush=True)
             print(f"timing step={trainer.step} seconds={elapsed:.3f}", flush=True)
+            if capacity_metrics:
+                print(f"capacity step={trainer.step} {capacity_metrics}", flush=True)
             if config.enable_wandb:
                 trainer.wandb.log({
+                    **capacity_metrics,
                     "optimizer_step": trainer.step,
                     "loss_metrics/global_avg_total_loss": mean_loss,
                     "time/optimizer_step_seconds": elapsed,
@@ -116,9 +137,15 @@ def main():
     parser.add_argument("--wandb", action="store_true", help="Log optimizer-step loss and time to W&B")
     parser.add_argument("--supervision", choices=("query", "trajectory"), default="query",
                         help="Train on final query targets or all frames of each complete trajectory")
+    parser.add_argument("--capacity-sampling", choices=("stage1", "fixed"),
+                        help="Trajectory default: native Stage 1 random capacities; query default: fixed")
     parser.add_argument("--reference-path", action="store_true",
                         help="Replay the frozen scorer per sample and use the full executor sequence")
     args = parser.parse_args()
+    if args.capacity_sampling is None:
+        args.capacity_sampling = "stage1" if args.supervision == "trajectory" else "fixed"
+    if args.supervision != "trajectory" and args.capacity_sampling != "fixed":
+        parser.error("Stage 1 capacity sampling requires trajectory supervision")
     if (args.budgets is not None and min(args.budgets) < 0) or min(args.steps, args.save_every) < 1:
         parser.error("Expected nonnegative budgets and positive step counts")
     if not (args.stage1_checkpoint / "transformer").is_dir():
@@ -137,7 +164,7 @@ def main():
     config.kv_retention = dict(config.kv_retention, video_capacity=args.budgets[0],
                                action_capacity=args.budgets[1], tactile_capacity=args.budgets[2])
     config.ikv_train_capacity = sum(args.budgets)
-    config.ikv_train_sample_capacity = False
+    config.ikv_train_sample_capacity = args.capacity_sampling == "stage1"
     config.ikv_train_execution = "masked"
     config.ikv_train_compact_attention = False
     config.parallel_scorer_sha256 = hashlib.sha256(args.scorer.read_bytes()).hexdigest()
@@ -152,6 +179,7 @@ def main():
     elif any(row.get("supervision") == "trajectory" for row in rows):
         raise ValueError("Full trajectories require --supervision trajectory")
     config.stage3_supervision = args.supervision
+    config.stage3_capacity_sampling = args.capacity_sampling
     config.stage3_samples = len(rows)
     config.stage3_episodes = len({row["episode_id"] for row in rows})
     trainer = Trainer(config, build_loaders=False)
@@ -166,7 +194,7 @@ def main():
     revision = info["encoder_revision"]
     del info  # The checkpoint also contains a copy of the weights.
     plans = None
-    if not args.reference_path:
+    if not args.reference_path and args.capacity_sampling == "fixed":
         plans = precompute_plans(scorer, revision, args.budgets, trainer.patch_size, rows)
         del scorer
         scorer = None

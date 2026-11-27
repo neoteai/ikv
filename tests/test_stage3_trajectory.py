@@ -150,9 +150,100 @@ def test_accumulation_keeps_gradients_sharded_each_microbatch(monkeypatch):
         save_checkpoint=lambda: None)
     monkeypatch.setattr(module, "load_executor_batch", lambda *args: {})
     monkeypatch.setattr(module, "trajectory_loss", lambda *args: {"total_loss": parameter**2 / 4})
-    monkeypatch.setattr(torch.distributed, "all_reduce", lambda value: None)
+    monkeypatch.setattr(torch.distributed, "all_reduce", lambda value, **kwargs: None)
     plans = SimpleNamespace(plan=lambda *args: {})
     module.run_updates(trainer, None, None, [{"supervision": "trajectory"}],
                        [1, 1, 1], 2, 100, plans=plans)
     assert sync == [True] * 8
+    torch.testing.assert_close(parameter, torch.tensor(0.64))
+
+
+@pytest.mark.parametrize("fixed_action", [False, True])
+def test_random_capacity_matches_stage1_draw_and_allocation(fixed_action):
+    from n0_twam.models.ikv_training import sample_ikv_capacity
+    from n0_twam.models.global_kv_retention import RetentionConfig
+    from training.parallel_scorer.stage3_trajectory import sample_trajectory_budgets
+    budgets = [100, 40, 60]
+    cfg = dict(capacity=200, min_capacity=100, sample_capacity=True,
+        fixed_action_window=fixed_action, retention=dict(version=2,
+            video_capacity=100, action_capacity=40, tactile_capacity=60))
+    seen = set()
+    for seed in range(12):
+        reference = deepcopy(cfg)
+        torch.manual_seed(seed)
+        capacity, retention = sample_ikv_capacity({"config": reference}, torch.device("cpu"),
+                                                  RetentionConfig(**reference["retention"]))
+        actual = {"ikv_training": deepcopy(cfg)}
+        torch.manual_seed(seed)
+        result = sample_trajectory_budgets(actual, budgets, torch.device("cpu"))
+        assert result == [retention.video_capacity, retention.action_capacity, retention.tactile_capacity]
+        assert sum(result) == capacity == actual["ikv_training"]["sampled_capacity"]
+        assert 100 <= capacity <= 200
+        if fixed_action: assert result[1] == 40
+        seen.add(capacity)
+    assert len(seen) > 1
+
+
+def test_selected_chunk_replay_matches_precomputed_layout():
+    data, scorer, packet, record, budgets = example()
+    all_chunks = build_trajectory_plan(scorer, packet, record, data, budgets, (1, 2, 2))
+    selected = build_trajectory_plan(scorer, packet, record, data, budgets, (1, 2, 2), chunks=(2,))
+    assert list(selected) == [2]
+    for a, b in zip(all_chunks[2], selected[2]):
+        for x, y in zip(a, b): assert torch.equal(x, y)
+
+
+def test_random_capacity_replays_with_actual_sampled_limits():
+    from training.parallel_scorer.stage3_trajectory import sample_trajectory_budgets
+    data, scorer, packet, record, budgets = example()
+    data["ikv_training"].update(min_capacity=20, fixed_action_window=True)
+    data["chunk_size"] = 1
+    torch.manual_seed(5)
+    selected = sample_trajectory_budgets(data, budgets, torch.device("cpu"))
+    assert sum(selected) < sum(budgets)
+    plan = build_trajectory_plan(scorer, packet, record, data, selected, (1, 2, 2), chunks=(1,))
+    for read, committed in plan[1]:
+        for ids in (read, committed):
+            assert int((ids < 12).sum()) <= selected[0]
+            assert int((ids >= 12).sum()) <= selected[2]
+    assert len(plan[1][-1][1]) == selected[0] + selected[2]
+
+
+def test_random_run_draws_and_replays_once_per_trajectory(monkeypatch):
+    from types import SimpleNamespace
+    from training import executor_guided as module
+    parameter = torch.nn.Parameter(torch.tensor(1.))
+    calls = []
+    trainer = SimpleNamespace(
+        config=SimpleNamespace(world_size=1, rank=0, seed=42, enable_wandb=False,
+                               stage3_capacity_sampling="stage1"),
+        gradient_accumulation_steps=4, step=0, device=torch.device("cpu"),
+        patch_size=(1, 2, 2), optimizer=torch.optim.SGD([parameter], lr=0.1),
+        lr_scheduler=SimpleNamespace(step=lambda: None),
+        transformer=SimpleNamespace(set_requires_gradient_sync=lambda sync: None,
+                                    parameters=lambda: [parameter]),
+        convert_input_format=lambda x: x,
+        _prepare_input_dict=lambda x: {"ikv_training": {}, "chunk_size": 2},
+        save_checkpoint=lambda: None)
+    monkeypatch.setattr(module, "load_executor_batch", lambda *args: {})
+    monkeypatch.setattr(module, "load_scorer_inputs", lambda *args: {})
+    def draw(*args):
+        limits = [6 + len(calls), 4, 6 + len(calls)]
+        calls.append(limits)
+        return limits
+    def replay(scorer, packet, record, prepared, limits, patch_size, *, chunks):
+        assert chunks == (2,)
+        assert limits == calls[-1]
+        return {2: limits}
+    def loss(trainer, model, prepared, plan, limits):
+        assert plan[2] == limits == calls[-1]
+        return {"total_loss": parameter**2 / 4}
+    monkeypatch.setattr(module, "sample_trajectory_budgets", draw)
+    monkeypatch.setattr(module, "build_trajectory_plan", replay)
+    monkeypatch.setattr(module, "trajectory_loss", loss)
+    monkeypatch.setattr(torch.distributed, "all_reduce", lambda value, **kwargs: None)
+    module.run_updates(trainer, object(), None, [{"supervision": "trajectory"}],
+                       [20, 4, 20], 2, 100)
+    assert len(calls) == 8
+    assert len({sum(x) for x in calls}) == 8
     torch.testing.assert_close(parameter, torch.tensor(0.64))

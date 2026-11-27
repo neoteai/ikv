@@ -103,15 +103,21 @@ The executor shuffles episodes with DistributedSampler and computes the native
 Stage 1 video, action and tactile losses across the full sequence. It samples
 one-to-four-frame temporal chunks, flow times and noise through the same Trainer
 input preparation. Local tactile conditioning and same-chunk observed video
-conditioning follow Stage 1. The frozen scorer precomputes causal read/commit
-plans for all four chunk sizes. Dense heuristic sidecars are unused in this mode.
+conditioning follow Stage 1. By default, `--capacity-sampling stage1` draws one integer capacity per
+trajectory using the exact Stage 1 sampler and modality allocation, including
+the configured minimum and fixed action window. The frozen scorer replays only
+the sampled chunk size with those sampled capacities before the executor pass.
+It stays frozen on the GPU; no selection plan from a different capacity is reused.
+`--capacity-sampling fixed` explicitly opts into precomputed plans for all four
+chunk sizes at the maximum capacity. Dense heuristic sidecars are unused in this mode.
 Final-frame pruning is disabled because all noisy frames contribute to the loss.
 Each accumulation micro-batch synchronizes FSDP gradients into shards, matching
 Stage 1 and avoiding full-gradient accumulation on long trajectories.
 
 Stage 3 starts a fresh optimizer from the requested Stage 1 checkpoint. Its
 observation retention is learned by the frozen scorer and action retention is
-FIFO. Its modality capacities are fixed for the run. Stage 1 uses heuristic
-retention with sampled heuristic weights and, when configured, sampled capacity.
+FIFO. Stage 1 uses heuristic retention with sampled heuristic weights; Stage 3
+uses the trained scorer in evaluation mode. Random-capacity Stage 3 logs global
+minimum, maximum and mean sampled capacity alongside each optimizer-step loss.
 The `query` supervision mode retains the earlier final-frame recipe for existing
 runs and reward comparisons. Use distinct run IDs when changing the objective.
