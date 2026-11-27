@@ -68,14 +68,19 @@ class SelectionCache:
         if self.scorer is None:
             raise ValueError("Record or executor input shape differs from precomputed selection")
         packet = load_scorer_inputs(record, self.revision)
-        result = build_plan(self.scorer, packet, record, prepared, self.budgets, self.patch_size)
+        if record.get("supervision") == "trajectory":
+            from .stage3_trajectory import build_trajectory_plan
+            result = build_trajectory_plan(self.scorer, packet, record, prepared,
+                                           self.budgets, self.patch_size)
+        else:
+            result = build_plan(self.scorer, packet, record, prepared, self.budgets, self.patch_size)
         self.plans[key] = result
         return result
 
 
 def _input_signature(rows, indices, revision, budgets, patch_size):
     order = [(i, rows[i].get("id"), rows[i].get("n0_batch"),
-              rows[i].get("query_frame"), rows[i].get("target_raw_frame")) for i in indices]
+              rows[i].get("query_frame"), rows[i].get("target_raw_frame"), rows[i].get("supervision")) for i in indices]
     config = (order, revision, list(budgets), list(patch_size))
     return hashlib.sha256(json.dumps(config, separators=(",", ":")).encode()).hexdigest()
 
@@ -91,8 +96,9 @@ def _plan_directory(rows, indices, budgets):
             return None
         frames = len(provenance["anchors"])
         native_count = len(row.get("video_candidate_map", ())) + len(row.get("tactile_candidate_map", ()))
-        needed += 16 * (frames + 1) * (budgets[0] + budgets[2]) + 4 * native_count
-        needed += 4096 * (frames + 3)
+        layouts = 4 if row.get("supervision") == "trajectory" else 1
+        needed += layouts * (16 * (frames + 1) * (budgets[0] + budgets[2]) + 4 * native_count)
+        needed += layouts * 4096 * (frames + 3)
     if shutil.disk_usage("/dev/shm").free > needed:
         return tempfile.mkdtemp(prefix="stage3-plans-", dir="/dev/shm")
     return None

@@ -6,6 +6,9 @@ import torch
 from training.parallel_scorer.stage3_plans import build_plan, precompute_plans, select_native_history
 from training.parallel_scorer.stage3_inputs import load_executor_batch
 from training.qwen_scorer.grpo.fm import executor_query_loss
+from training.parallel_scorer.stage3_trajectory import (
+    build_trajectory_plan, trajectory_loss, validate_trajectory_records,
+)
 
 
 def guided_loss(trainer, executor, scorer, packet, record, prepared, budgets):
@@ -35,7 +38,7 @@ def run_updates(trainer, scorer, revision, rows, budgets, steps, save_every, *, 
     while trainer.step < steps:
         started = time.monotonic()
         summed_loss = torch.zeros((), device=trainer.device)
-        for _ in range(accumulation):
+        for micro_step in range(accumulation):
             try:
                 index = next(stream)
             except StopIteration:
@@ -47,23 +50,32 @@ def run_updates(trainer, scorer, revision, rows, budgets, steps, save_every, *, 
             raw = (load_executor_batch(record, trainer.patch_size) if plans is not None else
                    torch.load(record["n0_batch"], map_location="cpu", weights_only=True))
             prepared = trainer._prepare_input_dict(trainer.convert_input_format(raw))
-            prepared["chunk_size"] = 1
-            prepared["window_size"] = 2 * prepared["latent_dict"]["targets"].shape[2] + 2
-            prepared["ikv_training"].update(execution="masked", compact_attention=False,
-                                            sample_capacity=False)
             prepared["ikv_training"].pop("history_cache_key", None)
-            if plans is None:
-                packet = load_record(record, revision)
-                losses = guided_loss(trainer, trainer.transformer, scorer, packet, record, prepared, budgets)
+            if record.get("supervision") == "trajectory":
+                if hasattr(trainer.transformer, "set_requires_gradient_sync"):
+                    # Match Stage 1: keep accumulated gradients sharded on every micro-batch.
+                    trainer.transformer.set_requires_gradient_sync(True)
+                plan = (plans.plan(index, record, prepared) if plans is not None else
+                        build_trajectory_plan(scorer, load_record(record, revision), record,
+                                              prepared, budgets, trainer.patch_size))
+                losses = trajectory_loss(trainer, trainer.transformer, prepared, plan, budgets)
             else:
-                execution, retained, target, video, tactile = plans.plan(index, record, prepared)
-                prepared["ikv_training"].update(
-                    archive_execution=execution, query_retained=retained, target_history=target,
-                    lean_archive_inputs=True,
-                    final_frame_only=not getattr(trainer.transformer, "use_contact_gate", False),
-                )
-                losses, _ = executor_query_loss(trainer, trainer.transformer, prepared, video,
-                                                 budgets, tactile if len(tactile) else None)
+                prepared["chunk_size"] = 1
+                prepared["window_size"] = 2 * prepared["latent_dict"]["targets"].shape[2] + 2
+                prepared["ikv_training"].update(execution="masked", compact_attention=False,
+                                                sample_capacity=False)
+                if plans is None:
+                    packet = load_record(record, revision)
+                    losses = guided_loss(trainer, trainer.transformer, scorer, packet, record, prepared, budgets)
+                else:
+                    execution, retained, target, video, tactile = plans.plan(index, record, prepared)
+                    prepared["ikv_training"].update(
+                        archive_execution=execution, query_retained=retained, target_history=target,
+                        lean_archive_inputs=True,
+                        final_frame_only=not getattr(trainer.transformer, "use_contact_gate", False),
+                    )
+                    losses, _ = executor_query_loss(trainer, trainer.transformer, prepared, video,
+                                                     budgets, tactile if len(tactile) else None)
             summed_loss += losses["total_loss"].detach()
             losses["total_loss"].backward()
         torch.nn.utils.clip_grad_norm_(trainer.transformer.parameters(), 2., error_if_nonfinite=True)
@@ -102,6 +114,8 @@ def main():
     parser.add_argument("--steps", type=int, default=2000)
     parser.add_argument("--save-every", type=int, default=100)
     parser.add_argument("--wandb", action="store_true", help="Log optimizer-step loss and time to W&B")
+    parser.add_argument("--supervision", choices=("query", "trajectory"), default="query",
+                        help="Train on final query targets or all frames of each complete trajectory")
     parser.add_argument("--reference-path", action="store_true",
                         help="Replay the frozen scorer per sample and use the full executor sequence")
     args = parser.parse_args()
@@ -132,6 +146,14 @@ def main():
         (args.output / "recipe.json").write_text(json.dumps(vars(args), default=str, indent=2))
     if torch.distributed.is_initialized():
         torch.distributed.barrier()
+    rows = records(args.manifest)
+    if args.supervision == "trajectory":
+        validate_trajectory_records(rows)
+    elif any(row.get("supervision") == "trajectory" for row in rows):
+        raise ValueError("Full trajectories require --supervision trajectory")
+    config.stage3_supervision = args.supervision
+    config.stage3_samples = len(rows)
+    config.stage3_episodes = len({row["episode_id"] for row in rows})
     trainer = Trainer(config, build_loaders=False)
     # Reproducible, independent flow-time and noise draws on each replica.
     import random
@@ -143,7 +165,6 @@ def main():
     scorer.eval().requires_grad_(False)
     revision = info["encoder_revision"]
     del info  # The checkpoint also contains a copy of the weights.
-    rows = records(args.manifest)
     plans = None
     if not args.reference_path:
         plans = precompute_plans(scorer, revision, args.budgets, trainer.patch_size, rows)

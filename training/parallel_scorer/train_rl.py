@@ -46,7 +46,8 @@ def validate_map(values,total,target_count,packet,modality):
     x=torch.as_tensor(values,dtype=torch.long)
     if x.ndim == 1: x=x[:,None]
     if x.ndim == 2 and x.shape[1] == 1: x=x.expand(-1,4)
-    if x.shape!=(total,4) or (x[:-target_count]<0).any() or (x[-target_count:]!=-1).any():
+    observed = total - target_count
+    if x.shape!=(total,4) or (x[:observed]<0).any() or (x[observed:]!=-1).any():
         raise ValueError("Map must cover all history and exclude exactly final target")
     v=x[x>=0]
     if (v>=len(packet["features"])).any():raise ValueError("Unknown feature row")

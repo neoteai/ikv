@@ -299,6 +299,9 @@ def build_ikv_support_plan(memory, device, *, return_groups=False):
     Attention-query usage must be disabled for this path; otherwise the mask
     would depend on a model pass and could not be prepared before training.
     """
+    if "scorer_trajectory" in memory["config"]:
+        from .scorer_support import apply_trajectory_support
+        return apply_trajectory_support(memory, return_groups=return_groups)
     if "causal_memory_plan" in memory["config"]:
         if return_groups:
             raise ValueError("Memory plans currently require compact_attention=False")

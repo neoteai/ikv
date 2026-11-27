@@ -88,3 +88,30 @@ sequence, including for comparisons against earlier runs. The trainer prints
 the global mean loss and wall time at each optimizer update. Pass `--wandb`
 to log both at their optimizer step. Set `WANDB_PROJECT`, `WANDB_TEAM_NAME`
 and `WANDB_RUN_NAME` to select the project, team and run name.
+
+### Full-trajectory Stage 3
+
+Use `--supervision trajectory` with a manifest containing exactly one complete
+record per episode. Each record sets `supervision: "trajectory"`,
+`trajectory_frames`, and monotonically increasing stored causal anchors
+starting at frame zero. `query_frame` is the final observed anchor. Native
+video and tactile maps cover all frames with nonnegative feature-cell IDs.
+The feature bank must include every stored anchor. The executor batch is the
+same complete RGB, tactile and normalized expert-action sequence used in Stage 1.
+
+The executor shuffles episodes with DistributedSampler and computes the native
+Stage 1 video, action and tactile losses across the full sequence. It samples
+one-to-four-frame temporal chunks, flow times and noise through the same Trainer
+input preparation. Local tactile conditioning and same-chunk observed video
+conditioning follow Stage 1. The frozen scorer precomputes causal read/commit
+plans for all four chunk sizes. Dense heuristic sidecars are unused in this mode.
+Final-frame pruning is disabled because all noisy frames contribute to the loss.
+Each accumulation micro-batch synchronizes FSDP gradients into shards, matching
+Stage 1 and avoiding full-gradient accumulation on long trajectories.
+
+Stage 3 starts a fresh optimizer from the requested Stage 1 checkpoint. Its
+observation retention is learned by the frozen scorer and action retention is
+FIFO. Its modality capacities are fixed for the run. Stage 1 uses heuristic
+retention with sampled heuristic weights and, when configured, sampled capacity.
+The `query` supervision mode retains the earlier final-frame recipe for existing
+runs and reward comparisons. Use distinct run IDs when changing the objective.

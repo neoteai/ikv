@@ -83,3 +83,54 @@ def apply_scorer_support(plan, memory, spec):
     result["noisy"][target:] = selected
     memory["config"]["scorer_selected_indices"] = selected.nonzero().flatten().detach().cpu().tolist()
     return result
+
+
+@torch.no_grad()
+def apply_trajectory_support(memory, *, return_groups=False):
+    """Score retained observation history at every teacher-forced chunk."""
+    layout = memory["layout"]
+    seq, phase, clean, kind = (layout[k] for k in ("seq", "phase", "clean", "kind"))
+    config = memory["config"]
+    if torch.unique(seq[seq >= 0]).tolist() != [0]:
+        raise ValueError("Trajectory scorer training requires one episode per rank")
+    phases = torch.unique(phase[seq == 0], sorted=True).tolist()
+    execution = config["scorer_trajectory"]
+    if phases != list(range(2 * len(execution))):
+        raise ValueError("Scorer trace must cover every video/action chunk")
+    budgets = [config["retention"][f"{modality}_capacity"]
+               for modality in ("video", "action", "tactile")]
+    if sum(budgets) != config["capacity"]:
+        raise ValueError("Scorer budgets must equal executor capacity")
+    native = torch.cat([torch.where((seq == 0) & clean & (kind == k))[0] for k in (0, 2)])
+    support = None
+    if not return_groups:
+        support = torch.zeros(len(phases), len(seq), dtype=torch.bool, device=seq.device)
+    groups = []
+    for frame, (read, committed) in enumerate(execution):
+        for branch, ids in enumerate((read, committed)):
+            stage = 2 * frame + branch
+            ids = ids.to(seq.device)
+            if ids.ndim != 1 or ids.dtype != torch.long or (ids < 0).any() or (ids >= len(native)).any():
+                raise ValueError("Invalid scorer native address")
+            observed = native[ids]
+            if (phase[observed] > 2 * frame).any():
+                raise ValueError("Scorer trace includes future observation keys")
+            observed = observed[phase[observed] < stage]
+            same = (seq == 0) & (phase == stage)
+            action = torch.where((seq == 0) & clean & (kind == 1) & (phase < stage))[0]
+            incoming = int((same & clean & (kind == 1)).sum())
+            room = budgets[1] - incoming
+            if room < 0:
+                raise ValueError("Current action chunk exceeds action capacity")
+            keys = torch.cat((observed, action[-room:] if room else action[:0])).sort().values
+            if return_groups:
+                for is_clean in (True, False):
+                    query = torch.where(same & (clean == is_clean))[0]
+                    if len(query):
+                        groups.append((query, torch.cat((keys, query)).sort().values))
+            else:
+                support[stage, keys] = True
+    config["sampled_capacity"] = config["capacity"]
+    if return_groups:
+        return dict(groups=groups)
+    return dict(clean=support, noisy=support.clone())
