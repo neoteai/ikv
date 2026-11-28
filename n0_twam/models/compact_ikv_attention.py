@@ -8,6 +8,7 @@ is materialized, and index_select/index_copy keep all Q/K/V gradients intact.
 import torch
 
 from .model import custom_sdpa
+from .indexed_gradients import accumulate_key_value_gradients, prepare_gradient_reduction
 
 
 @torch.no_grad()
@@ -83,6 +84,10 @@ def packed_compact_ikv_attention(q, k, v, groups):
         1, query_indices, output.unsqueeze(0))
 
 
+class _PackedChunks(list):
+    """Shared, detached index metadata reused by all attention layers."""
+
+
 @torch.no_grad()
 def _pack_group_chunks(groups, device, max_keys):
     if not groups:
@@ -120,7 +125,9 @@ def _pack_group_chunks(groups, device, max_keys):
             first, packed_keys = index, 0
         packed_keys += size
     chunks.append(make_chunk(first, len(groups)))
-    return chunks
+    packed = _PackedChunks(chunks)
+    packed.gradient_reductions = [prepare_gradient_reduction(chunk[1]) for chunk in chunks]
+    return packed
 
 
 def _flash_varlen(q, k, v, chunk):
@@ -173,8 +180,9 @@ class _StreamedPackedIKV(torch.autograd.Function):
                 chunk[2], chunk[3], chunk[4], chunk[5],
                 0.0, False, rngs[index], unuseds[index])
             dq[0].index_copy_(0, qi, gq)
-            dk[0].index_add_(0, ki, gk.float())
-            dv[0].index_add_(0, ki, gv.float())
+            reductions = getattr(ctx.chunks, "gradient_reductions", None)
+            accumulate_key_value_gradients(dk[0], dv[0], ki, gk, gv,
+                                           None if reductions is None else reductions[index])
         return dq, dk.to(k.dtype), dv.to(v.dtype), None
 
 

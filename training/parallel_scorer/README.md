@@ -110,3 +110,5 @@ python -m training.parallel_scorer.serve \
 ```
 
 The service caches context-independent encoder features and recomputes history scores at each decision. The executor retains the current observations and uses the remaining observation slots to retrieve historical native KV. See the [deployment guide](../../docs/DEPLOY.md) for executor setup.
+
+Stage 3 timing methodology, numerical checks and the optional reference gradient path are documented in [Stage 3 profiling](../../docs/STAGE3_PROFILING.md).
