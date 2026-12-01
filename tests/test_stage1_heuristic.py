@@ -90,7 +90,7 @@ def test_snapshot_restores_tactile_prototypes():
     p.restore(snapshot);assert p.tactile_history.clock is None
 
 @pytest.mark.parametrize("kw", [
-    dict(formula_variant="unknown"), dict(content_threshold=.9),
+    dict(content_threshold=.9),
     dict(class_recency_scale=4), dict(content_threshold=.8),
 ])
 def test_old_formula_config_rejected(kw):

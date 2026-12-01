@@ -1,5 +1,7 @@
 # Stage 1 sparse-history heuristic
 
+Set `features.score_backend` to `"formula"` to select this heuristic.
+
 For historical patch j, compute three terms:
 
 - Recency: exp(-max(t - t_j, 0) / 8).
