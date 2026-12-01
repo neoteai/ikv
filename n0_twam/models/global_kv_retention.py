@@ -24,7 +24,6 @@ class RetentionConfig:
     score_backend: str = "formula"
     task_reference_dino: tuple = ()
     formula_variant: str = "stage1_heuristic"
-    random_weight: float = 0.0
     sys2_endpoint: str = ""
     sys2_task: str = ""
     sys2_timeout: float = 300.0
@@ -61,7 +60,7 @@ class RetentionConfig:
         if self.version != 2:
             raise ValueError("only multimodal retention version 2 is supported")
         if self.score_backend == "formula" and (
-                self.formula_variant != "stage1_heuristic" or self.random_weight != 0.0
+                self.formula_variant != "stage1_heuristic"
                 or self.class_recency_scale != 8 or self.content_threshold != 0.75):
             raise ValueError("formula uses stage1_heuristic: threshold 0.75, decay 8, no random mixing")
         if self.score_backend not in ("formula", "parallel", "qwen_sys2"):

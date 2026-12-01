@@ -89,10 +89,10 @@ def test_snapshot_restores_tactile_prototypes():
     append(p,mask,incoming);assert p.tactile_history.clock==0
     p.restore(snapshot);assert p.tactile_history.clock is None
 
-@pytest.mark.parametrize("kw",[dict(random_weight=-.1),dict(random_weight=1.1),
-    dict(formula_variant="screenshot_v1"),dict(formula_variant="legacy",random_weight=.1),
-    dict(random_weight=.1),dict(content_threshold=.9),
-    dict(class_recency_scale=4),dict(content_threshold=.8)])
+@pytest.mark.parametrize("kw", [
+    dict(formula_variant="unknown"), dict(content_threshold=.9),
+    dict(class_recency_scale=4), dict(content_threshold=.8),
+])
 def test_old_formula_config_rejected(kw):
     with pytest.raises(ValueError):policy(**kw)
 
